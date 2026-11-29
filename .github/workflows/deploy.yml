@@ -1,4 +1,4 @@
-name: Deploy AgriManage to cPanel Repo (avinia.ir)
+name: Deploy AgriManage to cPanel (avinia.ir)
 
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -24,23 +24,10 @@ jobs:
       - name: Build Project
         run: npm run build
 
-      - name: Copy .htaccess to dist (if exists)
-        run: |
-          if [ -f .htaccess ]; then
-            cp .htaccess dist/.htaccess
-          fi
+      - name: Copy .htaccess to dist
+        run: cp .htaccess dist/.htaccess || true
 
-      # ------------------------------------------------------------------------
-      # راهنمای Secretهای مورد نیاز در مخزن GitHub (Settings -> Secrets -> Actions):
-      # - CPANEL_FTP_SERVER   : آدرس سرور FTP هاست (مثلاً ftp.avinia.ir یا IP سرور)
-      # - CPANEL_FTP_USERNAME : نام کاربری اکانت FTP متصل به ریشه هاست (/home/mjzgukzg)
-      # - CPANEL_FTP_PASSWORD : رمز عبور اکانت FTP
-      #
-      # مقصد دیپلوی:
-      # محتویات پوشه ./dist/ مستقیماً به مسیر /repositories/agrimanage/ (معادل مسیر
-      # فیزیکی /home/mjzgukzg/repositories/agrimanage روی سرور cPanel) ارسال می‌شود.
-      # ------------------------------------------------------------------------
-      - name: Deploy dist to cPanel Repository via FTP
+      - name: Sync / Deploy to cPanel via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.CPANEL_FTP_SERVER }}
@@ -48,4 +35,3 @@ jobs:
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
           local-dir: ./dist/
           server-dir: /repositories/agrimanage/
-          dangerous-clean-slate: false
