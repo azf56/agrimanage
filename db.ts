@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { jalaliToGregorian, gregorianToJalali, formatJalali, toPersianNumbers } from './jalaliDate';
 import {
   User,
+  SubscriptionStatus,
   Owner,
   WaterSource,
   Land,
@@ -143,6 +144,11 @@ export function toGregorianDateTime(val: any): string | null {
     return eng.slice(0, 19).replace('T', ' ');
   }
 
+  // Gregorian date-only YYYY-MM-DD (year >= 1900)
+  if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(eng)) {
+    return `${eng} 00:00:00`;
+  }
+
   // Solar Hijri with time e.g. "1404/02/16 10:30"
   const match = eng.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:[\sT](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
   if (match) {
@@ -219,30 +225,58 @@ function cleanVal(v: any) {
 // ------------------------------------------------------------------------------
 // Users Repository
 // ------------------------------------------------------------------------------
+function mapUserRow(r: RowDataPacket): User {
+  return {
+    id: r.id,
+    username: r.username,
+    name: r.name,
+    role: r.role,
+    ownerId: r.owner_id || undefined,
+    isFirstLogin: Boolean(r.is_first_login),
+    subscriptionStatus: (r.subscription_status || 'none') as SubscriptionStatus,
+    subscriptionPlan: r.subscription_plan || null,
+    subscriptionStartsAt: r.subscription_starts_at ? new Date(r.subscription_starts_at).toISOString() : null,
+    subscriptionEndsAt: r.subscription_ends_at ? new Date(r.subscription_ends_at).toISOString() : null
+  };
+}
+
 export const UsersRepo = {
   async getAll(): Promise<User[]> {
     const p = getPool();
     const [rows] = await p.query<RowDataPacket[]>(
-      `SELECT u.id, u.username, u.name, u.role, u.is_active, u.is_first_login, o.id AS owner_id
+      `SELECT u.id, u.username, u.name, u.role, u.is_active, u.is_first_login,
+              u.subscription_status, u.subscription_plan, u.subscription_starts_at, u.subscription_ends_at,
+              o.id AS owner_id
        FROM users u
        LEFT JOIN owners o ON o.user_id = u.id AND o.is_deleted = 0
        WHERE u.is_deleted = 0
        ORDER BY u.created_at ASC`
     );
-    return rows.map(r => ({
-      id: r.id,
-      username: r.username,
-      name: r.name,
-      role: r.role,
-      ownerId: r.owner_id || undefined,
-      isFirstLogin: Boolean(r.is_first_login)
-    }));
+    return rows.map(mapUserRow);
+  },
+
+  async findById(id: string): Promise<User | null> {
+    const p = getPool();
+    const [rows] = await p.query<RowDataPacket[]>(
+      `SELECT u.id, u.username, u.name, u.role, u.is_active, u.is_first_login,
+              u.subscription_status, u.subscription_plan, u.subscription_starts_at, u.subscription_ends_at,
+              o.id AS owner_id
+       FROM users u
+       LEFT JOIN owners o ON o.user_id = u.id AND o.is_deleted = 0
+       WHERE u.id = ? AND u.is_deleted = 0
+       LIMIT 1`,
+      [id]
+    );
+    if (!rows.length) return null;
+    return mapUserRow(rows[0]);
   },
 
   async findByUsername(username: string): Promise<(User & { passwordHash: string }) | null> {
     const p = getPool();
     const [rows] = await p.query<RowDataPacket[]>(
-      `SELECT u.id, u.username, u.password_hash, u.name, u.role, u.is_active, u.is_first_login, o.id AS owner_id
+      `SELECT u.id, u.username, u.password_hash, u.name, u.role, u.is_active, u.is_first_login,
+              u.subscription_status, u.subscription_plan, u.subscription_starts_at, u.subscription_ends_at,
+              o.id AS owner_id
        FROM users u
        LEFT JOIN owners o ON o.user_id = u.id AND o.is_deleted = 0
        WHERE u.username = ? AND u.is_deleted = 0
@@ -252,12 +286,7 @@ export const UsersRepo = {
     if (!rows.length) return null;
     const r = rows[0];
     return {
-      id: r.id,
-      username: r.username,
-      name: r.name,
-      role: r.role,
-      ownerId: r.owner_id || undefined,
-      isFirstLogin: Boolean(r.is_first_login),
+      ...mapUserRow(r),
       passwordHash: r.password_hash
     };
   },
@@ -272,22 +301,43 @@ export const UsersRepo = {
     return plain === hash;
   },
 
-  async create(user: { id?: string; username: string; password?: string; passwordHash?: string; name: string; role?: string; isFirstLogin?: boolean }): Promise<User> {
+  async create(user: {
+    id?: string;
+    username: string;
+    password?: string;
+    passwordHash?: string;
+    name: string;
+    role?: string;
+    isFirstLogin?: boolean;
+    subscriptionStatus?: SubscriptionStatus;
+    subscriptionPlan?: string | null;
+    subscriptionStartsAt?: string | null;
+    subscriptionEndsAt?: string | null;
+  }): Promise<User> {
     const p = getPool();
     const id = ensureId(user.id);
     const hash = user.passwordHash || (user.password ? bcrypt.hashSync(user.password, 10) : bcrypt.hashSync('123', 10));
+    const subStatus: SubscriptionStatus = user.subscriptionStatus || 'none';
+    const subPlan = cleanVal(user.subscriptionPlan);
+    const subStart = toGregorianDateTime(user.subscriptionStartsAt);
+    const subEnd = toGregorianDateTime(user.subscriptionEndsAt);
+
     await p.query(
-      `INSERT INTO users (id, username, password_hash, name, role, is_first_login)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO users (id, username, password_hash, name, role, is_first_login, subscription_status, subscription_plan, subscription_starts_at, subscription_ends_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE name = VALUES(name), role = VALUES(role), is_deleted = 0`,
-      [id, user.username, hash, user.name, user.role || 'farmer', user.isFirstLogin ? 1 : 0]
+      [id, user.username, hash, user.name, user.role || 'farmer', user.isFirstLogin ? 1 : 0, subStatus, subPlan, subStart, subEnd]
     );
     return {
       id,
       username: user.username,
       name: user.name,
       role: (user.role as any) || 'farmer',
-      isFirstLogin: Boolean(user.isFirstLogin)
+      isFirstLogin: Boolean(user.isFirstLogin),
+      subscriptionStatus: subStatus,
+      subscriptionPlan: subPlan,
+      subscriptionStartsAt: user.subscriptionStartsAt || null,
+      subscriptionEndsAt: user.subscriptionEndsAt || null
     };
   },
 
@@ -311,6 +361,22 @@ export const UsersRepo = {
     if (fields.isFirstLogin !== undefined) {
       updates.push('is_first_login = ?');
       values.push(fields.isFirstLogin ? 1 : 0);
+    }
+    if (fields.subscriptionStatus !== undefined) {
+      updates.push('subscription_status = ?');
+      values.push(fields.subscriptionStatus);
+    }
+    if (fields.subscriptionPlan !== undefined) {
+      updates.push('subscription_plan = ?');
+      values.push(cleanVal(fields.subscriptionPlan));
+    }
+    if (fields.subscriptionStartsAt !== undefined) {
+      updates.push('subscription_starts_at = ?');
+      values.push(fields.subscriptionStartsAt ? toGregorianDateTime(fields.subscriptionStartsAt) : null);
+    }
+    if (fields.subscriptionEndsAt !== undefined) {
+      updates.push('subscription_ends_at = ?');
+      values.push(fields.subscriptionEndsAt ? toGregorianDateTime(fields.subscriptionEndsAt) : null);
     }
 
     if (!updates.length) return;

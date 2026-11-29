@@ -8,7 +8,8 @@ import {
   Task,
   User,
   Visit,
-  WaterSource
+  WaterSource,
+  hasActiveSubscription
 } from '../types';
 import {
   Activity,
@@ -320,8 +321,11 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
     });
   }, [farmerTasks, selectedLandFilter, taskStatusFilter]);
 
+  const isSubscriptionActive = hasActiveSubscription(user);
+
   // Staff actions
   const handleConfirmTask = (task: Task) => {
+    if (!isSubscriptionActive) return;
     const today = getTodayJalali().formatted;
     setTasks(prev =>
       prev.map(t =>
@@ -352,7 +356,7 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
   };
 
   const handleApproveVisit = (visit: Visit) => {
-    if (!setVisits) return;
+    if (!setVisits || !isSubscriptionActive) return;
     setVisits(prev => prev.map(v => (v.id === visit.id ? { ...v, isApproved: true } : v)));
     if (viewingVisit?.id === visit.id) {
       setViewingVisit({ ...visit, isApproved: true });
@@ -361,7 +365,7 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
 
   const handleSendChatMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim() || !selectedOwner) return;
+    if (!isSubscriptionActive || !chatInput.trim() || !selectedOwner) return;
 
     const nowTime = new Date().toLocaleTimeString('fa-IR', {
       hour: '2-digit',

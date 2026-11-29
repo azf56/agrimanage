@@ -27,7 +27,9 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
-  Globe
+  Globe,
+  Crown,
+  ShieldAlert
 } from 'lucide-react';
 
 
@@ -40,7 +42,10 @@ import {
   LabAnalysis, 
   Task, 
   Message,
-  LookupItem
+  LookupItem,
+  hasActiveSubscription,
+  getEffectiveSubscriptionStatus,
+  SUBSCRIPTION_PLANS
 } from './types';
 import { defaultLookupItems } from './defaultLookups';
 
@@ -60,6 +65,10 @@ import Login from './components/Login';
 import MobileNavigation from './components/MobileNavigation';
 import CpanelDbModal from './components/CpanelDbModal';
 import { StoreIntegrationHubModal } from './components/StoreIntegrationHubModal';
+import SubscriptionRenewal, {
+  SubscriptionRenewalPayload,
+  formatSubscriptionDateJalali
+} from './components/SubscriptionRenewal';
 import { getTodayJalali, toPersianNumbers } from './jalaliDate';
 import { 
   getLocalCachedData, 
@@ -74,6 +83,7 @@ import {
 export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [araziSubTab, setAraziSubTab] = useState<'lands' | 'owners' | 'water'>('lands');
   const [isSidebarOpenMobile, setIsSidebarOpenMobile] = useState(false);
@@ -81,6 +91,7 @@ export const App: React.FC = () => {
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
   const [showCpanelModal, setShowCpanelModal] = useState(false);
   const [showStoreHubModal, setShowStoreHubModal] = useState(false);
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [quickCreateRequest, setQuickCreateRequest] = useState<{
     target: 'arazi' | 'visits' | 'analyses' | 'tasks';
@@ -204,6 +215,27 @@ export const App: React.FC = () => {
     }
   };
 
+  // Keep currentUser synchronized when users list refreshes (e.g. after server sync or admin subscription changes)
+  useEffect(() => {
+    if (!currentUser || !users.length) return;
+    const matched = users.find(u => u.id === currentUser.id);
+    if (!matched) return;
+
+    const changed =
+      matched.subscriptionStatus !== currentUser.subscriptionStatus ||
+      matched.subscriptionPlan !== currentUser.subscriptionPlan ||
+      matched.subscriptionStartsAt !== currentUser.subscriptionStartsAt ||
+      matched.subscriptionEndsAt !== currentUser.subscriptionEndsAt ||
+      matched.role !== currentUser.role ||
+      matched.name !== currentUser.name;
+
+    if (changed) {
+      const syncedUser: User = { ...currentUser, ...matched };
+      setCurrentUser(syncedUser);
+      localStorage.setItem('pistachio_user', JSON.stringify(syncedUser));
+    }
+  }, [users, currentUser]);
+
   // Sync helpers with Outbox queuing for offline resilience
   const syncData = async (table: string, data: any) => {
     // Save to local cache first
@@ -211,9 +243,17 @@ export const App: React.FC = () => {
 
     if (isOnline) {
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        };
+        if (authToken) {
+          headers.Authorization = `Bearer ${authToken}`;
+        }
         await fetch(`${API_URL}/sync/${table}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers,
           body: JSON.stringify(data)
         });
       } catch (e) {
@@ -299,8 +339,9 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleLogin = (u: User) => {
+  const handleLogin = (u: User, token?: string) => {
     setCurrentUser(u);
+    setAuthToken(token || null);
     setIsAuthenticated(true);
     setActiveTab('home');
     localStorage.setItem('pistachio_user', JSON.stringify(u));
@@ -313,7 +354,86 @@ export const App: React.FC = () => {
     localStorage.removeItem('pistachio_user');
     setIsAuthenticated(false);
     setCurrentUser(null);
+    setAuthToken(null);
+    setShowSubscriptionModal(false);
     setActiveTab('home');
+    fetch(`${API_URL}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    }).catch(() => {});
+  };
+
+  const handleRenewSubscription = async (payload: SubscriptionRenewalPayload) => {
+    if (!currentUser) {
+      throw new Error('کاربر احراز هویت نشده است.');
+    }
+
+    let updatedUser: User | null = null;
+
+    if (isOnline) {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest'
+      };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+
+      try {
+        const res = await fetch(`${API_URL}/subscription/renew`, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ planId: payload.planId })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok && data?.user) {
+          updatedUser = data.user as User;
+        } else if (res.status === 401 || res.status === 403) {
+          throw new Error(data?.error || 'نشست کاربری معتبر نیست. لطفاً یک‌بار خارج شده و مجدداً وارد شوید.');
+        } else if (!res.ok) {
+          throw new Error(data?.error || 'خطا در تمدید اشتراک.');
+        }
+      } catch (err: any) {
+        if (err instanceof TypeError) {
+          // Network unreachable fallback when browser thinks online
+          updatedUser = null;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (!updatedUser) {
+      const matchedPlan = SUBSCRIPTION_PLANS.find(p => p.id === payload.planId);
+      const durationDays = matchedPlan?.durationDays || payload.durationDays || 30;
+      const now = new Date();
+      const existingEnd = currentUser.subscriptionEndsAt ? new Date(currentUser.subscriptionEndsAt) : null;
+      const baseDate = existingEnd && !Number.isNaN(existingEnd.getTime()) && existingEnd.getTime() > now.getTime()
+        ? existingEnd
+        : now;
+      const startsAt = now.toISOString();
+      const endsAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+      updatedUser = {
+        ...currentUser,
+        subscriptionStatus: payload.status || 'active',
+        subscriptionPlan: payload.planId,
+        subscriptionStartsAt: startsAt,
+        subscriptionEndsAt: endsAt
+      };
+    }
+
+    setCurrentUser(updatedUser);
+    localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
+    setUsers(prev => {
+      const next = prev.map(u => (u.id === updatedUser!.id ? { ...u, ...updatedUser! } : u));
+      saveLocalCachedData({ users: next });
+      return next;
+    });
+    setShowSubscriptionModal(false);
   };
 
   const handleChangePassword = (e: React.FormEvent) => {
@@ -326,9 +446,10 @@ export const App: React.FC = () => {
     if (currentUser) {
       const updatedUser = { ...currentUser, password: newPassword, isFirstLogin: false };
       setCurrentUser(updatedUser);
-      setUsers(prev => prev.map(u => u.id === currentUser.id ? updatedUser : u));
+      const updatedUsersList = users.map(u => u.id === currentUser.id ? updatedUser : u);
+      setUsers(updatedUsersList);
       localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
-      syncData('users', users.map(u => u.id === currentUser.id ? updatedUser : u));
+      syncData('users', updatedUsersList);
     }
     setShowPasswordChangeModal(false);
     setNewPassword('');
@@ -349,8 +470,28 @@ export const App: React.FC = () => {
     );
   }
 
+  // Subscription access control checks
+  const userHasActiveSubscription = hasActiveSubscription(currentUser);
+  const effectiveSubscriptionStatus = getEffectiveSubscriptionStatus(currentUser);
+  const isStaffBlockedBySubscription =
+    Boolean(currentUser) &&
+    (currentUser?.role === 'admin' || currentUser?.role === 'expert' || currentUser?.role === 'operator') &&
+    !userHasActiveSubscription;
+
+  if (isStaffBlockedBySubscription && currentUser) {
+    return (
+      <SubscriptionRenewal
+        user={currentUser}
+        mode="fullscreen"
+        onRenew={handleRenewSubscription}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   // Scope data for Farmer role so farmers only see their own lands, visits, analyses, tasks & water sources
   const isFarmer = currentUser?.role === 'farmer';
+  const isFarmerExpired = isFarmer && !userHasActiveSubscription;
   const canAccessDossier =
     currentUser?.role === 'admin' ||
     currentUser?.role === 'operator' ||
@@ -545,6 +686,21 @@ export const App: React.FC = () => {
 
               {/* Quick Actions */}
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowSubscriptionModal(true)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black border transition flex items-center gap-1.5 ${
+                    userHasActiveSubscription
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100 animate-pulse'
+                  }`}
+                  title={`وضعیت اشتراک: ${effectiveSubscriptionStatus === 'active' ? 'فعال' : effectiveSubscriptionStatus === 'trial' ? 'آزمایشی' : 'منقضی شده'}`}
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {userHasActiveSubscription ? 'اشتراک' : 'تمدید اشتراک'}
+                  </span>
+                </button>
+
                 {!isFarmer && (
                   <button
                     onClick={() => setActiveTab('visits')}
@@ -579,6 +735,38 @@ export const App: React.FC = () => {
 
         {/* Main Content Area */}
         <main className="px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full max-w-7xl mx-auto space-y-6">
+
+          {/* Farmer Expired Subscription Banner (Read-Only Mode) */}
+          {isFarmerExpired && (
+            <div className="bg-rose-50 border-2 border-rose-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 bg-rose-100 text-rose-700 rounded-2xl shrink-0">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-black text-rose-950">
+                    اشتراک شما به پایان رسیده است
+                  </h3>
+                  <p className="text-xs font-bold text-rose-800 leading-relaxed">
+                    دسترسی شما به سوابق، بازدیدها، دستورالعمل‌ها و گفتگوهای قبلی همچنان فعال است، اما امکان ارسال پیام جدید یا ثبت اقدامات تازه غیرفعال شده است.
+                    {currentUser?.subscriptionEndsAt && (
+                      <span className="mr-1 font-mono">
+                        (تاریخ انقضا: {formatSubscriptionDateJalali(currentUser.subscriptionEndsAt)})
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSubscriptionModal(true)}
+                className="bg-rose-600 hover:bg-rose-700 text-white px-5 py-2.5 rounded-2xl text-xs font-black shadow-sm transition flex items-center justify-center gap-2 shrink-0"
+              >
+                <Crown className="w-4 h-4" />
+                تمدید اشتراک
+              </button>
+            </div>
+          )}
           
           {/* Active Dossier Owner Scope Banner */}
           {dossierOwnerFilter && activeTab !== 'farmer-dossier' && (() => {
@@ -725,6 +913,7 @@ export const App: React.FC = () => {
                   : null
               }
               onExternalCreateHandled={() => setQuickCreateRequest(null)}
+              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
@@ -763,6 +952,7 @@ export const App: React.FC = () => {
                   : null
               }
               onExternalCreateHandled={() => setQuickCreateRequest(null)}
+              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
@@ -793,6 +983,7 @@ export const App: React.FC = () => {
               setMessages={handleUpdateMessages}
               owners={visibleOwners}
               user={currentUser}
+              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
@@ -809,6 +1000,13 @@ export const App: React.FC = () => {
               users={users}
               setUsers={handleUpdateUsers}
               currentUser={currentUser}
+              authToken={authToken}
+              onUserUpdated={(updatedUser) => {
+                if (currentUser && updatedUser.id === currentUser.id) {
+                  setCurrentUser(updatedUser);
+                  localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
+                }
+              }}
             />
           )}
         </div>
@@ -905,6 +1103,15 @@ export const App: React.FC = () => {
           isOpen={showStoreHubModal}
           onClose={() => setShowStoreHubModal(false)}
           onRefreshData={triggerFullSync}
+        />
+      )}
+
+      {showSubscriptionModal && currentUser && (
+        <SubscriptionRenewal
+          user={currentUser}
+          mode="modal"
+          onRenew={handleRenewSubscription}
+          onClose={() => setShowSubscriptionModal(false)}
         />
       )}
 

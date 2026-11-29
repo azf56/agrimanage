@@ -1,5 +1,48 @@
 export type UserRole = 'admin' | 'operator' | 'expert' | 'farmer' | 'lab';
 
+export type SubscriptionStatus = 'active' | 'expired' | 'trial' | 'none';
+
+export interface SubscriptionPlanOption {
+  id: string;
+  label: string;
+  durationDays: number;
+  priceToman: number;
+  description: string;
+  badge?: string;
+}
+
+export const SUBSCRIPTION_PLANS: SubscriptionPlanOption[] = [
+  {
+    id: 'monthly',
+    label: 'اشتراک یک‌ماهه',
+    durationDays: 30,
+    priceToman: 490000,
+    description: 'دسترسی کامل به پایش باغات، دستورالعمل‌های IPM و گفتگو'
+  },
+  {
+    id: 'quarterly',
+    label: 'اشتراک سه‌ماهه (فصلی)',
+    durationDays: 90,
+    priceToman: 1290000,
+    description: 'مناسب برای پوشش یک فصل کامل رشد و مبارزه با آفات پسته'
+  },
+  {
+    id: 'semiannual',
+    label: 'اشتراک شش‌ماهه',
+    durationDays: 180,
+    priceToman: 2390000,
+    description: 'مدیریت مستمر باغات، آزمایشات خاک و برگ و نسخه نهاده‌ها'
+  },
+  {
+    id: 'annual',
+    label: 'اشتراک یک‌ساله',
+    durationDays: 365,
+    priceToman: 4200000,
+    description: 'صرفه‌جویی اقتصادی ویژه به همراه پشتیبانی کامل سال زراعی',
+    badge: 'پیشنهاد ویژه'
+  }
+];
+
 export interface User {
   id: string;
   username: string;
@@ -9,6 +52,60 @@ export interface User {
   ownerId?: string; // Links user account to specific Owner/Farmer record
   farmerId?: string; // Backward compatibility
   isFirstLogin?: boolean;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionPlan?: string | null;
+  subscriptionStartsAt?: string | null;
+  subscriptionEndsAt?: string | null;
+}
+
+export function parseSubscriptionDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(trimmed)
+    ? trimmed.replace(' ', 'T')
+    : trimmed;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function hasActiveSubscription(user: User | null | undefined, now: Date = new Date()): boolean {
+  if (!user) return false;
+  const status = user.subscriptionStatus ?? 'none';
+  if (status !== 'active' && status !== 'trial') {
+    return false;
+  }
+  if (!user.subscriptionEndsAt) {
+    return true;
+  }
+  const endDate = parseSubscriptionDate(user.subscriptionEndsAt);
+  if (!endDate) {
+    return false;
+  }
+  return endDate.getTime() > now.getTime();
+}
+
+export function getEffectiveSubscriptionStatus(user: User | null | undefined, now: Date = new Date()): SubscriptionStatus {
+  if (!user) return 'none';
+  const status = user.subscriptionStatus ?? 'none';
+  if (status === 'expired' || status === 'none') {
+    return status;
+  }
+  if (user.subscriptionEndsAt) {
+    const endDate = parseSubscriptionDate(user.subscriptionEndsAt);
+    if (!endDate || endDate.getTime() <= now.getTime()) {
+      return 'expired';
+    }
+  }
+  return status;
+}
+
+export function getSubscriptionPlanLabel(plan?: string | null): string {
+  if (!plan) return 'تعیین نشده';
+  const found = SUBSCRIPTION_PLANS.find(p => p.id === plan);
+  if (found) return found.label;
+  if (plan === 'trial') return 'دوره آزمایشی';
+  return plan;
 }
 
 export interface Owner {

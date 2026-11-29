@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Task, Land, Owner, User, TaskCategory, Visit } from '../types';
+import { Task, Land, Owner, User, TaskCategory, Visit, hasActiveSubscription } from '../types';
 import { 
   ClipboardCheck, Plus, Search, CheckCircle2, Clock, AlertTriangle, ShieldAlert, 
-  Sprout, Activity, Check, X, Filter, UserCheck, Calendar, Sparkles, FileText, 
-  ArrowRight, CheckCheck, Eye, Layers, Trees, ShieldCheck, Sun, Thermometer, Droplets, Wind, ExternalLink,
-  ShoppingBag, Globe
+  Sprout, Activity, Check, X, UserCheck, Calendar, Sparkles,
+  ArrowRight, CheckCheck, Eye, Sun, Thermometer, Droplets, Wind,
+  ShoppingBag, Globe, Lock, Crown, Trees
 } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { getTodayJalali, toPersianNumbers } from '../jalaliDate';
@@ -23,6 +23,7 @@ interface TasksTabProps {
   ownerFilter?: string;
   externalCreateTrigger?: { nonce: number; landId?: string } | null;
   onExternalCreateHandled?: () => void;
+  onOpenRenewal?: () => void;
 }
 
 export const TasksTab: React.FC<TasksTabProps> = ({
@@ -36,8 +37,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   onNavigateToVisits,
   ownerFilter,
   externalCreateTrigger,
-  onExternalCreateHandled
+  onExternalCreateHandled,
+  onOpenRenewal
 }) => {
+  const isSubscriptionActive = hasActiveSubscription(user);
+  const isFarmerExpired = user?.role === 'farmer' && !isSubscriptionActive;
   // Main Sub-tabs: 'tasks' (Approved Guidelines & Tasks) vs 'recommendations' (Field Visit Recommendations)
   const [activeSubTab, setActiveSubTab] = useState<'tasks' | 'recommendations'>('tasks');
 
@@ -118,7 +122,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [form, setForm] = useState<Partial<Task>>(() => createEmptyTaskForm(''));
 
   useEffect(() => {
-    if (!externalCreateTrigger || user?.role === 'farmer') return;
+    if (!externalCreateTrigger || user?.role === 'farmer' || !isSubscriptionActive) return;
     const validLandId =
       externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
         ? externalCreateTrigger.landId
@@ -159,6 +163,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Save manual task
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSubscriptionActive) return;
     if (!form.title || !form.landId) {
       alert('عنوان دستورالعمل و انتخاب باغ پسته الزامی است.');
       return;
@@ -211,6 +216,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Confirm conversion of recommendation to a new official instruction (Task)
   const handleConfirmConversion = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSubscriptionActive) return;
     if (!convertingVisit || !convertForm.title || !convertForm.landId) {
       alert('عنوان دستورالعمل و انتخاب باغ الزامی است.');
       return;
@@ -257,6 +263,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
   // Quick 1-click conversion
   const handleQuickConvert = (visit: Visit) => {
+    if (!isSubscriptionActive) return;
     const newTaskId = Math.random().toString(36).substr(2, 9);
     const land = lands.find(l => l.id === visit.landId);
     const landTitle = land ? (land.name || land.title) : 'باغ پسته';
@@ -304,7 +311,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Farmer reports task done
   const handleFarmerDone = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!farmerActionTask) return;
+    if (!farmerActionTask || !isSubscriptionActive) return;
 
     setTasks(prev => prev.map(t => t.id === farmerActionTask.id ? {
       ...t,
@@ -319,6 +326,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
   // Expert confirms task
   const handleConfirmTask = (taskId: string) => {
+    if (!isSubscriptionActive) return;
     setTasks(prev => prev.map(t => t.id === taskId ? {
       ...t,
       isConfirmed: true,
@@ -451,6 +459,25 @@ export const TasksTab: React.FC<TasksTabProps> = ({
           )}
         </div>
       </div>
+
+      {isFarmerExpired && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+            <Lock className="w-4 h-4 text-rose-700 shrink-0" />
+            <span>اشتراک شما به پایان رسیده است. فقط مشاهده دستورالعمل‌ها و سوابق قبلی فعال است و ثبت گزارش جدید غیرفعال می‌باشد.</span>
+          </div>
+          {onOpenRenewal && (
+            <button
+              type="button"
+              onClick={onOpenRenewal}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              تمدید اشتراک
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* SUB-TAB 1: APPROVED INSTRUCTIONS & IPM TASKS */}
@@ -612,13 +639,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
                       {!task.farmerDone && (
                         <button
+                          type="button"
+                          disabled={isFarmerExpired || !isSubscriptionActive}
                           onClick={() => {
+                            if (isFarmerExpired || !isSubscriptionActive) return;
                             setFarmerActionTask(task);
                             setFarmerNoteInput('');
                           }}
-                          className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1"
+                          className="bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-black px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1"
                         >
-                          <Check className="w-3.5 h-3.5" /> اعلام انجام کار
+                          {isFarmerExpired ? <Lock className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                          {isFarmerExpired ? 'نیازمند تمدید اشتراک' : 'اعلام انجام کار'}
                         </button>
                       )}
 

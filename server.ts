@@ -9,6 +9,14 @@ import crypto from 'crypto';
 import { defaultLookupItems } from './defaultLookups';
 import { standardStoreProducts, matchProductsForTask } from './storeCatalogService';
 import { getTodayJalali } from './jalaliDate';
+import bcrypt from 'bcryptjs';
+import {
+  SUBSCRIPTION_PLANS,
+  SubscriptionStatus,
+  User,
+  hasActiveSubscription,
+  parseSubscriptionDate
+} from './types';
 import {
   isMySQLConfigured,
   UsersRepo,
@@ -283,11 +291,55 @@ const seedTasks = [
   }
 ];
 
+const nowIso = new Date().toISOString();
+const addDaysIso = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+
 const seedUsers = [
-  { id: '1', username: 'admin', password: '123', name: 'مدیر کل سامانه باغات پسته', role: 'admin' },
-  { id: '2', username: 'operator1', password: '123', name: 'مهندس رمضانی (اپراتور سامانه)', role: 'operator' },
-  { id: '3', username: 'expert1', password: '123', name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', role: 'expert' },
-  { id: '101', username: '09131234567', password: '123', name: 'حاج علی رضایی (باغدار)', role: 'farmer', ownerId: '1' }
+  {
+    id: '1',
+    username: 'admin',
+    password: '123',
+    name: 'مدیر کل سامانه باغات پسته',
+    role: 'admin',
+    subscriptionStatus: 'active' as SubscriptionStatus,
+    subscriptionPlan: 'annual',
+    subscriptionStartsAt: nowIso,
+    subscriptionEndsAt: addDaysIso(365)
+  },
+  {
+    id: '2',
+    username: 'operator1',
+    password: '123',
+    name: 'مهندس رمضانی (اپراتور سامانه)',
+    role: 'operator',
+    subscriptionStatus: 'active' as SubscriptionStatus,
+    subscriptionPlan: 'quarterly',
+    subscriptionStartsAt: nowIso,
+    subscriptionEndsAt: addDaysIso(90)
+  },
+  {
+    id: '3',
+    username: 'expert1',
+    password: '123',
+    name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)',
+    role: 'expert',
+    subscriptionStatus: 'active' as SubscriptionStatus,
+    subscriptionPlan: 'annual',
+    subscriptionStartsAt: nowIso,
+    subscriptionEndsAt: addDaysIso(365)
+  },
+  {
+    id: '101',
+    username: '09131234567',
+    password: '123',
+    name: 'حاج علی رضایی (باغدار)',
+    role: 'farmer',
+    ownerId: '1',
+    subscriptionStatus: 'trial' as SubscriptionStatus,
+    subscriptionPlan: 'trial',
+    subscriptionStartsAt: nowIso,
+    subscriptionEndsAt: addDaysIso(14)
+  }
 ];
 
 const seedMessages = [
@@ -342,10 +394,21 @@ function loadLocalStore() {
     if (fs.existsSync(STORAGE_FILE)) {
       const raw = fs.readFileSync(STORAGE_FILE, 'utf8');
       const parsed = JSON.parse(raw);
+      const rawUsers = (parsed.users && parsed.users.length > 0) ? parsed.users : defaultData.users;
+      const normalizedUsers = rawUsers.map((u: any) => {
+        const seedMatch = seedUsers.find(su => su.id === u.id);
+        return {
+          ...u,
+          subscriptionStatus: u.subscriptionStatus ?? seedMatch?.subscriptionStatus ?? 'none',
+          subscriptionPlan: u.subscriptionPlan ?? seedMatch?.subscriptionPlan ?? null,
+          subscriptionStartsAt: u.subscriptionStartsAt ?? seedMatch?.subscriptionStartsAt ?? null,
+          subscriptionEndsAt: u.subscriptionEndsAt ?? seedMatch?.subscriptionEndsAt ?? null
+        };
+      });
       localStore = {
         ...defaultData,
         ...parsed,
-        users: (parsed.users && parsed.users.length > 0) ? parsed.users : defaultData.users,
+        users: normalizedUsers,
         owners: (parsed.owners && parsed.owners.length > 0) ? parsed.owners : (parsed.farmers || defaultData.owners),
         water_sources: (parsed.water_sources && parsed.water_sources.length > 0) ? parsed.water_sources : defaultData.water_sources,
         lands: (parsed.lands && parsed.lands.length > 0) ? parsed.lands : defaultData.lands,
@@ -456,6 +519,138 @@ app.get('/api/status', (req, res) => {
   });
 });
 
+const SESSION_RUNTIME_SECRET =
+  process.env.JWT_SECRET ||
+  process.env.SESSION_SECRET ||
+  process.env.STORE_SHARED_SECRET ||
+  crypto.randomBytes(32).toString('hex');
+
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function signSessionToken(user: { id: string; role: string }): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return createSignedJwt(
+    {
+      sub: user.id,
+      role: user.role,
+      iat: nowSec,
+      exp: nowSec + 60 * 60 * 24 * 7 // 7 days
+    },
+    SESSION_RUNTIME_SECRET
+  );
+}
+
+function verifySessionToken(token?: string | null): { id: string; role: string } | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [b64Header, b64Payload, b64Sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_RUNTIME_SECRET)
+    .update(`${b64Header}.${b64Payload}`)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(b64Sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(b64Payload, 'base64url').toString('utf8'));
+    if (!payload.sub || typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return { id: String(payload.sub), role: String(payload.role || 'farmer') };
+  } catch {
+    return null;
+  }
+}
+
+function getSessionFromRequest(req: express.Request): { id: string; role: string } | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const verified = verifySessionToken(authHeader.slice(7).trim());
+    if (verified) return verified;
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies.agrimanage_session;
+  if (cookieToken) {
+    // Verify Origin / X-Requested-With for cookie-authenticated mutating calls
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin;
+      const expectedHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+      const hasCustomHeader = Boolean(req.headers['x-requested-with']);
+      if (origin && expectedHost) {
+        try {
+          const originHost = new URL(origin).host;
+          if (originHost !== expectedHost && !hasCustomHeader) {
+            return null;
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    return verifySessionToken(cookieToken);
+  }
+
+  return null;
+}
+
+function formatPublicUser(u: any): User {
+  return {
+    id: u.id,
+    name: u.name,
+    username: u.username,
+    role: u.role,
+    ownerId: u.ownerId || u.farmerId,
+    isFirstLogin: Boolean(u.isFirstLogin),
+    subscriptionStatus: (u.subscriptionStatus || 'none') as SubscriptionStatus,
+    subscriptionPlan: u.subscriptionPlan || null,
+    subscriptionStartsAt: u.subscriptionStartsAt || null,
+    subscriptionEndsAt: u.subscriptionEndsAt || null
+  };
+}
+
+async function resolveCurrentUser(userId: string): Promise<User | null> {
+  if (isMySQLConfigured()) {
+    try {
+      const dbUser = await UsersRepo.findById(userId);
+      if (dbUser) return dbUser;
+    } catch (err) {
+      console.error('resolveCurrentUser MySQL error:', err);
+    }
+  }
+  const localUser = (localStore.users || []).find((u: any) => u.id === userId);
+  return localUser ? formatPublicUser(localUser) : null;
+}
+
+function setSessionCookie(res: express.Response, token: string) {
+  res.setHeader(
+    'Set-Cookie',
+    `agrimanage_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${60 * 60 * 24 * 7}`
+  );
+}
+
 // Auth Login endpoint (Supports both Web and Mobile App clients)
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body;
@@ -469,17 +664,12 @@ app.post('/api/auth/login', async (req, res) => {
       if (user) {
         const isMatch = await UsersRepo.verifyPassword(password.trim(), user.passwordHash);
         if (isMatch) {
-          const token = 'agri_' + Buffer.from(`${user.id}:${user.role}:${Date.now()}`).toString('base64');
+          const token = signSessionToken({ id: user.id, role: user.role });
+          setSessionCookie(res, token);
           return res.json({
             success: true,
             token,
-            user: {
-              id: user.id,
-              name: user.name,
-              username: user.username,
-              role: user.role,
-              ownerId: user.ownerId
-            }
+            user: formatPublicUser(user)
           });
         }
       }
@@ -490,27 +680,172 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   // Fallback to localStore
-  const user = (localStore.users || []).find(
-    (u: any) => u.username.toLowerCase() === username.trim().toLowerCase() && u.password === password.trim()
-  );
+  const user = (localStore.users || []).find((u: any) => {
+    if (u.username.toLowerCase() !== String(username).trim().toLowerCase()) return false;
+    const rawPass = String(password).trim();
+    if (u.passwordHash && (u.passwordHash.startsWith('$2a$') || u.passwordHash.startsWith('$2b$'))) {
+      return bcrypt.compareSync(rawPass, u.passwordHash);
+    }
+    return u.password === rawPass;
+  });
 
   if (!user) {
     return res.status(401).json({ error: 'نام کاربری یا کلمه عبور اشتباه است.' });
   }
 
-  // Generate lightweight JWT-like token for mobile & web sessions
-  const token = 'agri_' + Buffer.from(`${user.id}:${user.role}:${Date.now()}`).toString('base64');
+  const token = signSessionToken({ id: user.id, role: user.role });
+  setSessionCookie(res, token);
 
   res.json({
     success: true,
     token,
-    user: {
-      id: user.id,
-      name: user.name,
-      username: user.username,
-      role: user.role,
-      ownerId: user.ownerId || user.farmerId
+    user: formatPublicUser(user)
+  });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.setHeader(
+    'Set-Cookie',
+    'agrimanage_session=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+  );
+  res.json({ success: true });
+});
+
+// Self-service subscription renewal endpoint for authenticated user
+app.post('/api/subscription/renew', async (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ error: 'لطفاً ابتدا وارد حساب کاربری خود شوید.' });
+  }
+
+  const { planId } = req.body || {};
+  const matchedPlan = SUBSCRIPTION_PLANS.find(p => p.id === planId);
+  const isTrial = planId === 'trial';
+
+  if (!matchedPlan && !isTrial) {
+    return res.status(400).json({ error: 'پلن اشتراک انتخاب‌شده معتبر نیست.' });
+  }
+
+  const durationDays = isTrial ? 14 : matchedPlan!.durationDays;
+  const targetStatus: SubscriptionStatus = isTrial ? 'trial' : 'active';
+  const targetPlan = isTrial ? 'trial' : matchedPlan!.id;
+
+  const currentUser = await resolveCurrentUser(session.id);
+  if (!currentUser) {
+    return res.status(404).json({ error: 'حساب کاربری یافت نشد.' });
+  }
+
+  const now = new Date();
+  const existingEnd = parseSubscriptionDate(currentUser.subscriptionEndsAt);
+  const baseDate = existingEnd && existingEnd.getTime() > now.getTime() ? existingEnd : now;
+  const startsAt = now.toISOString();
+  const endsAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+  if (isMySQLConfigured()) {
+    try {
+      await UsersRepo.update(session.id, {
+        subscriptionStatus: targetStatus,
+        subscriptionPlan: targetPlan,
+        subscriptionStartsAt: startsAt,
+        subscriptionEndsAt: endsAt
+      });
+    } catch (err: any) {
+      console.error('MySQL subscription renew error:', err);
+      return res.status(500).json({ error: 'خطا در ثبت تمدید اشتراک در پایگاه داده.' });
     }
+  }
+
+  localStore.users = (localStore.users || []).map((u: any) =>
+    u.id === session.id
+      ? {
+          ...u,
+          subscriptionStatus: targetStatus,
+          subscriptionPlan: targetPlan,
+          subscriptionStartsAt: startsAt,
+          subscriptionEndsAt: endsAt
+        }
+      : u
+  );
+  saveLocalStore();
+
+  const updatedUser = (await resolveCurrentUser(session.id)) || {
+    ...currentUser,
+    subscriptionStatus: targetStatus,
+    subscriptionPlan: targetPlan,
+    subscriptionStartsAt: startsAt,
+    subscriptionEndsAt: endsAt
+  };
+
+  res.json({
+    success: true,
+    message: 'اشتراک شما با موفقیت تمدید و فعال شد.',
+    user: updatedUser
+  });
+});
+
+// Admin manual subscription update endpoint
+app.patch('/api/users/:id/subscription', async (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ error: 'احراز هویت الزامی است.' });
+  }
+
+  const actor = await resolveCurrentUser(session.id);
+  if (!actor || actor.role !== 'admin') {
+    return res.status(403).json({ error: 'فقط مدیر ارشد سامانه مجاز به تغییر دستی اشتراک کاربران است.' });
+  }
+
+  const { id } = req.params;
+  const { subscriptionStatus, subscriptionPlan, subscriptionStartsAt, subscriptionEndsAt } = req.body || {};
+  const allowedStatuses: SubscriptionStatus[] = ['active', 'expired', 'trial', 'none'];
+  if (!allowedStatuses.includes(subscriptionStatus)) {
+    return res.status(400).json({ error: 'وضعیت اشتراک نامعتبر است.' });
+  }
+
+  const normalizedStarts = subscriptionStartsAt ? String(subscriptionStartsAt) : null;
+  const normalizedEnds = subscriptionEndsAt ? String(subscriptionEndsAt) : null;
+  const normalizedPlan = subscriptionPlan ? String(subscriptionPlan).slice(0, 50) : null;
+
+  if (isMySQLConfigured()) {
+    try {
+      await UsersRepo.update(id, {
+        subscriptionStatus,
+        subscriptionPlan: normalizedPlan,
+        subscriptionStartsAt: normalizedStarts,
+        subscriptionEndsAt: normalizedEnds
+      });
+    } catch (err: any) {
+      console.error('MySQL admin subscription update error:', err);
+      return res.status(500).json({ error: 'خطا در به‌روزرسانی اشتراک کاربر در پایگاه داده.' });
+    }
+  }
+
+  let foundInLocal = false;
+  localStore.users = (localStore.users || []).map((u: any) => {
+    if (u.id === id) {
+      foundInLocal = true;
+      return {
+        ...u,
+        subscriptionStatus,
+        subscriptionPlan: normalizedPlan,
+        subscriptionStartsAt: normalizedStarts,
+        subscriptionEndsAt: normalizedEnds
+      };
+    }
+    return u;
+  });
+  if (foundInLocal) {
+    saveLocalStore();
+  }
+
+  const updatedTarget = await resolveCurrentUser(id);
+  if (!updatedTarget) {
+    return res.status(404).json({ error: 'کاربر مورد نظر یافت نشد.' });
+  }
+
+  res.json({
+    success: true,
+    user: updatedTarget
   });
 });
 
@@ -741,11 +1076,40 @@ app.get('/api/sync/pull', async (req, res) => {
   });
 });
 
+// Middleware: if caller is authenticated, verify active subscription on content write routes
+async function enforceActiveSubscriptionIfAuthenticated(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const session = getSessionFromRequest(req);
+  if (!session) return next();
+  const user = await resolveCurrentUser(session.id);
+  if (user && !hasActiveSubscription(user)) {
+    return res.status(403).json({
+      error: 'اشتراک شما به پایان رسیده است. لطفاً ابتدا اشتراک خود را تمدید کنید.',
+      code: 'SUBSCRIPTION_EXPIRED'
+    });
+  }
+  return next();
+}
+
 // Generic Table Sync Endpoint
 app.post('/api/sync/:table', async (req, res) => {
   const { table } = req.params;
   const data = req.body;
   const normKey = normalizeTableName(table);
+
+  const session = getSessionFromRequest(req);
+  if (session) {
+    const actor = await resolveCurrentUser(session.id);
+    if (actor && !hasActiveSubscription(actor) && normKey !== 'users') {
+      return res.status(403).json({
+        error: 'اشتراک شما به پایان رسیده است. امکان ثبت یا تغییر اطلاعات جدید وجود ندارد.',
+        code: 'SUBSCRIPTION_EXPIRED'
+      });
+    }
+  }
 
   if (Array.isArray(data)) {
     (localStore as any)[normKey] = data;
@@ -770,7 +1134,7 @@ app.get('/api/lands', async (req, res) => {
   res.json(localStore.lands || []);
 });
 
-app.post('/api/lands', async (req, res) => {
+app.post('/api/lands', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
   if (isMySQLConfigured()) {
     try {
       const created = await LandsRepo.create(req.body);
@@ -828,7 +1192,7 @@ app.get('/api/visits', async (req, res) => {
   res.json(localStore.visits || []);
 });
 
-app.post('/api/visits', async (req, res) => {
+app.post('/api/visits', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
   if (isMySQLConfigured()) {
     try {
       const created = await VisitsRepo.create(req.body);
@@ -871,7 +1235,7 @@ app.get('/api/tasks', async (req, res) => {
   res.json(localStore.tasks || []);
 });
 
-app.post('/api/tasks', async (req, res) => {
+app.post('/api/tasks', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
   if (isMySQLConfigured()) {
     try {
       const created = await TasksRepo.create(req.body);
@@ -974,7 +1338,7 @@ const STORE_ALLOWED_HOSTS = (process.env.STORE_ALLOWED_HOSTS || 'localhost,127.0
   .split(',')
   .map(h => h.trim().toLowerCase())
   .filter(Boolean);
-const JWT_SECRET = process.env.JWT_SECRET || STORE_SHARED_SECRET || 'agrimanage-jwt-secret-session';
+const JWT_SECRET = process.env.JWT_SECRET || STORE_SHARED_SECRET || SESSION_RUNTIME_SECRET;
 
 let storeApiUrl = process.env.STORE_API_URL || 'https://shop.avinia.ir';
 

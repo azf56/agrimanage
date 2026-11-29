@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS `users` (
   `role` ENUM('admin', 'operator', 'expert', 'farmer', 'lab') NOT NULL DEFAULT 'farmer',
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `is_first_login` TINYINT(1) NOT NULL DEFAULT 0,
+  `subscription_status` ENUM('active', 'expired', 'trial', 'none') NOT NULL DEFAULT 'none',
+  `subscription_plan` VARCHAR(50) NULL DEFAULT NULL,
+  `subscription_starts_at` DATETIME NULL DEFAULT NULL,
+  `subscription_ends_at` DATETIME NULL DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
@@ -30,6 +34,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   UNIQUE KEY `uq_users_username` (`username`),
   KEY `idx_users_role` (`role`),
   KEY `idx_users_is_active` (`is_active`),
+  KEY `idx_users_subscription` (`subscription_status`, `subscription_ends_at`),
   KEY `idx_users_updated_at` (`updated_at`),
   KEY `idx_users_is_deleted` (`is_deleted`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -647,11 +652,11 @@ CREATE TABLE IF NOT EXISTS `integration_audit_log` (
 -- درج داده‌های اولیه (Idempotent Seeds)
 -- کاربران پیش‌فرض با هش رمز عبور bcrypt (رمز اولیه: 123)
 -- ------------------------------------------------------------------------------
-INSERT INTO `users` (`id`, `username`, `password_hash`, `name`, `role`, `is_active`, `is_first_login`) VALUES
-('1', 'admin', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مدیر کل سامانه باغات پسته', 'admin', 1, 0),
-('2', 'operator1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس رمضانی (اپراتور سامانه)', 'operator', 1, 0),
-('3', 'expert1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', 'expert', 1, 0),
-('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی (باغدار)', 'farmer', 1, 0)
+INSERT INTO `users` (`id`, `username`, `password_hash`, `name`, `role`, `is_active`, `is_first_login`, `subscription_status`, `subscription_plan`, `subscription_starts_at`, `subscription_ends_at`) VALUES
+('1', 'admin', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مدیر کل سامانه باغات پسته', 'admin', 1, 0, 'active', 'annual', NOW(), DATE_ADD(NOW(), INTERVAL 365 DAY)),
+('2', 'operator1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس رمضانی (اپراتور سامانه)', 'operator', 1, 0, 'active', 'quarterly', NOW(), DATE_ADD(NOW(), INTERVAL 90 DAY)),
+('3', 'expert1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', 'expert', 1, 0, 'active', 'annual', NOW(), DATE_ADD(NOW(), INTERVAL 365 DAY)),
+('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی (باغدار)', 'farmer', 1, 0, 'trial', 'trial', NOW(), DATE_ADD(NOW(), INTERVAL 14 DAY))
 ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `role` = VALUES(`role`);
 
 -- تنظیمات اولیه هوش مصنوعی و کلینیک

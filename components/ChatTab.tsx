@@ -1,28 +1,34 @@
 import React, { useState } from 'react';
-import { Message, Owner, User } from '../types';
-import { MessageSquare, Send, User as UserIcon, CheckCheck, Clock, Phone } from 'lucide-react';
+import { Message, Owner, User, hasActiveSubscription } from '../types';
+import { MessageSquare, Send, CheckCheck, Phone, Lock, Crown } from 'lucide-react';
 
 interface ChatTabProps {
   messages: Message[];
   setMessages: (data: Message[] | ((prev: Message[]) => Message[])) => void;
   owners: Owner[];
   user: User | null;
+  onOpenRenewal?: () => void;
 }
 
 export const ChatTab: React.FC<ChatTabProps> = ({
   messages,
   setMessages,
   owners,
-  user
+  user,
+  onOpenRenewal
 }) => {
   const [selectedOwnerId, setSelectedOwnerId] = useState<string>(owners[0]?.id || '1');
   const [inputText, setInputText] = useState('');
+
+  const isSubscriptionActive = hasActiveSubscription(user);
+  const isFarmerExpired = user?.role === 'farmer' && !isSubscriptionActive;
+  const canSendMessage = isSubscriptionActive;
 
   const selectedOwner = owners.find(o => o.id === selectedOwnerId) || owners[0];
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim()) return;
+    if (!canSendMessage || !inputText.trim()) return;
 
     const newMessage: Message = {
       id: Math.random().toString(36).substr(2, 9),
@@ -134,23 +140,49 @@ export const ChatTab: React.FC<ChatTabProps> = ({
 
           {filteredMessages.length === 0 && (
             <div className="py-20 text-center text-gray-400 text-xs">
-              پیامی در این گفتگو ثبت نشده است. می‌توانید اولین پیام را ارسال کنید.
+              پیامی در این گفتگو ثبت نشده است. {canSendMessage ? 'می‌توانید اولین پیام را ارسال کنید.' : ''}
             </div>
           )}
         </div>
+
+        {/* Expired Subscription Notice for Farmer */}
+        {isFarmerExpired && (
+          <div className="mt-3 mb-2 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+              <Lock className="w-4 h-4 text-rose-700 shrink-0" />
+              <span>اشتراک شما به پایان رسیده است. فقط پیام‌های قبلی قابل مشاهده هستند و امکان ارسال پیام جدید وجود ندارد.</span>
+            </div>
+            {onOpenRenewal && (
+              <button
+                type="button"
+                onClick={onOpenRenewal}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                تمدید اشتراک
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Input Form */}
         <form onSubmit={handleSendMessage} className="pt-4 border-t border-gray-100 flex gap-2">
           <input
             type="text"
-            placeholder="پیام یا توصیه خود را بنویسید..."
-            className="flex-1 bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+            disabled={!canSendMessage}
+            placeholder={
+              canSendMessage
+                ? 'پیام یا توصیه خود را بنویسید...'
+                : 'اشتراک شما به پایان رسیده است (فقط مشاهده سوابق)'
+            }
+            className="flex-1 bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
             value={inputText}
             onChange={e => setInputText(e.target.value)}
           />
           <button
             type="submit"
-            className="bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-3 rounded-2xl text-xs font-black shadow-md transition flex items-center gap-1.5"
+            disabled={!canSendMessage || !inputText.trim()}
+            className="bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 disabled:cursor-not-allowed text-white px-5 py-3 rounded-2xl text-xs font-black shadow-md transition flex items-center gap-1.5"
           >
             <Send className="w-4 h-4" /> ارسال
           </button>

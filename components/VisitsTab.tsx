@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Visit, Land, Owner, User, LookupItem, Task, TaskCategory } from '../types';
+import { Visit, Land, Owner, User, LookupItem, Task, TaskCategory, hasActiveSubscription } from '../types';
 import { 
-  ClipboardCheck, Plus, Search, Edit2, Trash2, CheckCircle2, Clock, AlertTriangle, 
-  Bug, ShieldAlert, Eye, X, Filter, FileText, Check, Sparkles, FlaskConical, Sprout, Tag,
-  Sun, CloudSun, Cloud, CloudRain, Wind, Thermometer, Droplets, RefreshCw, ShieldCheck,
-  ArrowRight, CheckCheck
+  ClipboardCheck, Plus, Search, Edit2, Trash2, CheckCircle2, Clock,
+  Bug, Eye, X, Sparkles, Sprout,
+  Sun, Thermometer, Droplets, Wind, Lock, Crown,
+  RefreshCw, CloudSun, AlertTriangle, ShieldCheck, ShieldAlert, FlaskConical, Tag, FileText
 } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { getTodayJalali, toPersianNumbers, jalaliToISODate, parseJalaliString } from '../jalaliDate';
@@ -23,6 +23,7 @@ interface VisitsTabProps {
   ownerFilter?: string;
   externalCreateTrigger?: { nonce: number; landId?: string } | null;
   onExternalCreateHandled?: () => void;
+  onOpenRenewal?: () => void;
 }
 
 export const VisitsTab: React.FC<VisitsTabProps> = ({
@@ -37,8 +38,11 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   onNavigateToTasks,
   ownerFilter,
   externalCreateTrigger,
-  onExternalCreateHandled
+  onExternalCreateHandled,
+  onOpenRenewal
 }) => {
+  const isSubscriptionActive = hasActiveSubscription(user);
+  const isFarmerExpired = user?.role === 'farmer' && !isSubscriptionActive;
   const [searchTerm, setSearchTerm] = useState('');
   const [filterApproved, setFilterApproved] = useState<'all' | 'approved' | 'pending'>('all');
   const [showModal, setShowModal] = useState(false);
@@ -170,7 +174,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   const [form, setForm] = useState<Partial<Visit>>(defaultFormValues);
 
   useEffect(() => {
-    if (!externalCreateTrigger || user?.role === 'farmer') return;
+    if (!externalCreateTrigger || user?.role === 'farmer' || !isSubscriptionActive) return;
     const validLandId =
       externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
         ? externalCreateTrigger.landId
@@ -247,6 +251,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSubscriptionActive) return;
     if (!form.landId) {
       alert('انتخاب باغ پسته الزامی است.');
       return;
@@ -309,6 +314,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   };
 
   const toggleApproval = (id: string) => {
+    if (!isSubscriptionActive) return;
     setVisits(prev => prev.map(v => v.id === id ? { ...v, isApproved: !v.isApproved } : v));
   };
 
@@ -387,6 +393,25 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
           )}
         </div>
       </div>
+
+      {isFarmerExpired && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+            <Lock className="w-4 h-4 text-rose-700 shrink-0" />
+            <span>اشتراک شما به پایان رسیده است. سوابق بازدیدهای قبلی فقط جهت مشاهده در دسترس هستند.</span>
+          </div>
+          {onOpenRenewal && (
+            <button
+              type="button"
+              onClick={onOpenRenewal}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              تمدید اشتراک
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Visits Table / Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

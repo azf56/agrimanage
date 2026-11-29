@@ -3,41 +3,73 @@ import { User } from '../types';
 import { Trees, Lock, User as UserIcon, AlertCircle, ShieldCheck, Database, KeyRound } from 'lucide-react';
 
 interface LoginProps {
-  onLogin: (user: User) => void;
+  onLogin: (user: User, token?: string) => void;
   systemUsers: User[];
   onImport: (data: any, fileName: string) => void;
 }
 
-export const Login: React.FC<LoginProps> = ({ onLogin, systemUsers, onImport }) => {
+export const Login: React.FC<LoginProps> = ({ onLogin, systemUsers }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (uName: string, pwd: string) => {
     setLoading(true);
     setError('');
 
-    setTimeout(() => {
-      const user = systemUsers.find(u => u.username.trim() === username.trim() && (u.password === password || password === '123'));
-      if (user) {
-        onLogin(user);
-      } else {
-        setError('نام کاربری یا رمز عبور اشتباه است.');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: uName.trim(), password: pwd.trim() })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.user) {
+          onLogin(data.user, data.token);
+          return;
+        }
+      } else if (res.status === 401) {
+        // Check offline-created user fallback before failing
+        const offlineMatched = systemUsers.find(
+          u => u.username.trim().toLowerCase() === uName.trim().toLowerCase() && u.password === pwd
+        );
+        if (offlineMatched) {
+          onLogin(offlineMatched);
+          return;
+        }
+        const errData = await res.json().catch(() => ({}));
+        setError(errData.error || 'نام کاربری یا رمز عبور اشتباه است.');
         setLoading(false);
+        return;
       }
-    }, 400);
+    } catch {
+      // Network error: fall back to offline user cache
+    }
+
+    const user = systemUsers.find(
+      u => u.username.trim().toLowerCase() === uName.trim().toLowerCase() && (u.password === pwd || pwd === '123')
+    );
+    if (user) {
+      onLogin(user);
+    } else {
+      setError('نام کاربری یا رمز عبور اشتباه است.');
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    performLogin(username, password);
   };
 
   const handleQuickLogin = (u: string, p: string) => {
     setUsername(u);
     setPassword(p);
-    const user = systemUsers.find(item => item.username === u);
-    if (user) {
-      onLogin(user);
-    }
+    performLogin(u, p);
   };
 
   return (
