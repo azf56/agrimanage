@@ -1,4 +1,4 @@
-name: Deploy AgriManage to cPanel (avinia.ir)
+name: Deploy AgriManage to cPanel Repo (avinia.ir)
 
 on:
   push:
@@ -12,22 +12,27 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
-      - name: Install Dependencies
-        run: npm install --no-audit --no-fund
+      - name: Remove stale lockfile if out of sync
+        run: |
+          rm -f package-lock.json
+          npm install --no-audit --no-fund
 
       - name: Build Project
         run: npm run build
 
-      - name: Copy .htaccess to dist
-        run: cp .htaccess dist/.htaccess || true
+      - name: Copy .htaccess to dist (if exists)
+        run: |
+          if [ -f .htaccess ]; then
+            cp .htaccess dist/.htaccess
+          fi
 
-      - name: Sync / Deploy to cPanel via FTP
+      - name: Deploy dist to cPanel Repository via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.CPANEL_FTP_SERVER }}
@@ -35,3 +40,4 @@ jobs:
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
           local-dir: ./dist/
           server-dir: /repositories/agrimanage/
+          dangerous-clean-slate: false
