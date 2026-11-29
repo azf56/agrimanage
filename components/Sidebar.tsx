@@ -21,11 +21,12 @@ import {
   X,
   Sliders,
   Database,
-  Globe
+  Globe,
+  FolderSearch
 } from 'lucide-react';
-import { User } from '../types';
+import { User, ActiveTab } from '../types';
 
-export type ActiveTab = 'home' | 'calendar' | 'owners' | 'arazi' | 'visits' | 'analyses' | 'tasks' | 'map' | 'chat' | 'users' | 'lookups';
+export type { ActiveTab };
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -164,6 +165,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-[10px] font-black uppercase text-emerald-300/70 px-3 mb-1">
                 پیشخوان و پایش
               </div>
+            )}
+
+            {/* Farmer Dossier (Only visible for admin, operator, expert roles) */}
+            {(currentUser?.role === 'admin' || currentUser?.role === 'operator' || currentUser?.role === 'expert') && (
+              <button
+                onClick={() => handleTabClick('farmer-dossier')}
+                title="پرونده جامع باغدار"
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-black transition text-right group ${
+                  activeTab === 'farmer-dossier'
+                    ? 'bg-emerald-500 text-emerald-950 shadow-md font-black'
+                    : 'text-emerald-100 hover:bg-emerald-800/60 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-3 truncate">
+                  <FolderSearch className={`w-4 h-4 shrink-0 ${activeTab === 'farmer-dossier' ? 'text-emerald-950' : 'text-emerald-300 group-hover:scale-110'} transition`} />
+                  {(!isCollapsed || isOpenMobile) && <span className="truncate">پرونده باغدار</span>}
+                </div>
+                {(!isCollapsed || isOpenMobile) && (
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
+                    activeTab === 'farmer-dossier'
+                      ? 'bg-emerald-900/20 text-emerald-950'
+                      : 'bg-emerald-900/80 text-emerald-200'
+                  }`}>
+                    {ownersCount}
+                  </span>
+                )}
+              </button>
             )}
 
             {/* Dashboard */}

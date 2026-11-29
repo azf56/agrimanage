@@ -1,14 +1,13 @@
 ---
 deployment:
   tasks:
-    # -------------------------------------------------------------
-    # Multi-Site Safe Deployment for avinia.ir
-    # -------------------------------------------------------------
-    # Safe Addon Domain deployment for avinia.ir:
-    # Automatically checks if avinia.ir is located in /home/$USER/public_html/avinia.ir/
-    # or /home/$USER/avinia.ir/.
-    # This guarantees that primary domain files in public_html and other sites remain untouched.
-    - export DEPLOYPATH=$(if [ -d "/home/$USER/public_html/avinia.ir" ]; then echo "/home/$USER/public_html/avinia.ir/"; else echo "/home/$USER/avinia.ir/"; fi)
+    # ------------------------------------------------------------------------
+    # دیپلوی دستی cPanel برای دامنه avinia.ir
+    # محتویات پوشه dist در همین مسیر ریپو (/home/mjzgukzg/repositories/agrimanage)
+    # کپی و به‌روزرسانی می‌شود (بدون انتقال به public_html جداگانه).
+    # ------------------------------------------------------------------------
+    - export DEPLOYPATH=/home/mjzgukzg/repositories/agrimanage
     - /bin/mkdir -p $DEPLOYPATH
-    - /bin/cp -R dist/* $DEPLOYPATH/
-    - /bin/cp .htaccess $DEPLOYPATH/ 2>/dev/null || true
+    - if [ -d "dist" ]; then /bin/cp -Rf dist/* $DEPLOYPATH/; fi
+    - if [ -f ".htaccess" ]; then /bin/cp -f .htaccess $DEPLOYPATH/.htaccess; fi
+    - /bin/mkdir -p $DEPLOYPATH/tmp && /bin/touch $DEPLOYPATH/tmp/restart.txt

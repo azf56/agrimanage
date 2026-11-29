@@ -54,17 +54,14 @@ export const StorePrescriptionModal: React.FC<StorePrescriptionModalProps> = ({
     setQuantities(prev => ({ ...prev, [productId]: val }));
   };
 
-  // ارسال به سبد خرید فروشگاه (SSO & Prescription Handoff)
-  const handleProceedToStore = () => {
+  // ارسال به سبد خرید فروشگاه (SSO & Prescription Handoff بدون انتقال قیمت در کلاینت)
+  const handleProceedToStore = async () => {
     const items = matchedInputs.map(item => ({
       productId: item.product.id,
-      productName: item.product.name,
-      quantity: quantities[item.product.id] || item.recommendedAmount,
-      unit: item.unit,
-      price: item.product.pricePerUnit
+      quantity: quantities[item.product.id] || item.recommendedAmount
     }));
 
-    const redirectUrl = generateStoreCartRedirectUrl(
+    const redirectUrl = await generateStoreCartRedirectUrl(
       'https://shop.avinia.ir',
       ownerMobile,
       ownerName,
@@ -72,8 +69,9 @@ export const StorePrescriptionModal: React.FC<StorePrescriptionModalProps> = ({
       items
     );
 
-    // برای تجربه کاربری نرم، توکن به سرور هم لاگ می‌شود
-    window.open(redirectUrl, '_blank');
+    if (redirectUrl) {
+      window.open(redirectUrl, '_blank');
+    }
   };
 
   // ثبت دستی به عنوان فاکتور خرید تایید شده در هزینه‌های باغ

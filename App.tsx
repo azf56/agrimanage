@@ -54,6 +54,7 @@ import ChatTab from './components/ChatTab';
 import UsersTab from './components/UsersTab';
 import LookupsTab from './components/LookupsTab';
 import JalaliWeatherCalendar from './components/JalaliWeatherCalendar';
+import FarmerDossierTab from './components/FarmerDossierTab';
 import Sidebar, { ActiveTab } from './components/Sidebar';
 import Login from './components/Login';
 import MobileNavigation from './components/MobileNavigation';
@@ -293,6 +294,7 @@ export const App: React.FC = () => {
   const handleLogin = (u: User) => {
     setCurrentUser(u);
     setIsAuthenticated(true);
+    setActiveTab('home');
     localStorage.setItem('pistachio_user', JSON.stringify(u));
     if (u.isFirstLogin) {
       setShowPasswordChangeModal(true);
@@ -341,6 +343,10 @@ export const App: React.FC = () => {
 
   // Scope data for Farmer role so farmers only see their own lands, visits, analyses, tasks & water sources
   const isFarmer = currentUser?.role === 'farmer';
+  const canAccessDossier =
+    currentUser?.role === 'admin' ||
+    currentUser?.role === 'operator' ||
+    currentUser?.role === 'expert';
   const farmerOwnerId = currentUser?.ownerId || currentUser?.farmerId || owners.find(o => o.userId === currentUser?.id || o.mobile === currentUser?.username)?.id;
 
   const visibleOwners = isFarmer
@@ -370,6 +376,10 @@ export const App: React.FC = () => {
     ? tasks.filter(t => visibleLandIds.has(t.landId))
     : tasks;
 
+  const visibleMessages = isFarmer && farmerOwnerId
+    ? messages.filter(m => m.ownerId === farmerOwnerId)
+    : messages;
+
   // Count unconfirmed tasks or alerts for badges
   const pendingTasksCount = isFarmer
     ? visibleTasks.filter(t => !t.farmerDone).length
@@ -378,6 +388,7 @@ export const App: React.FC = () => {
 
   const getTabLabel = (tab: ActiveTab) => {
     switch (tab) {
+      case 'farmer-dossier': return { title: 'پرونده جامع باغدار', category: 'پیشخوان و پایش' };
       case 'home': return { title: 'داشبورد جامع و آمار باغات', category: 'پیشخوان و پایش' };
       case 'calendar': return { title: 'تقویم زراعی و وضعیت زنده هواشناسی', category: 'پیشخوان و پایش' };
       case 'owners': return { title: 'مدیریت مالکان / باغات / منابع آب', category: 'عملیات و باغات' };
@@ -558,7 +569,24 @@ export const App: React.FC = () => {
           
           {/* Tab Content Router */}
           <div className="min-h-[500px]">
-          {activeTab === 'home' && (
+          {activeTab === 'farmer-dossier' && canAccessDossier && (
+            <FarmerDossierTab
+              user={currentUser}
+              owners={owners}
+              lands={lands}
+              waterSources={waterSources}
+              visits={visits}
+              setVisits={handleUpdateVisits}
+              labAnalyses={labAnalyses}
+              tasks={tasks}
+              setTasks={handleUpdateTasks}
+              messages={messages}
+              setMessages={handleUpdateMessages}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {(activeTab === 'home' || (activeTab === 'farmer-dossier' && !canAccessDossier)) && (
             <DashboardTab
               owners={visibleOwners}
               lands={visibleLands}
@@ -654,7 +682,7 @@ export const App: React.FC = () => {
 
           {activeTab === 'chat' && (
             <ChatTab
-              messages={messages}
+              messages={visibleMessages}
               setMessages={handleUpdateMessages}
               owners={visibleOwners}
               user={currentUser}
@@ -697,6 +725,7 @@ export const App: React.FC = () => {
       <MobileNavigation
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        currentUser={currentUser}
         isOnline={isOnline}
         pendingSyncCount={pendingSyncCount}
         onTriggerSync={triggerFullSync}

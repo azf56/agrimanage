@@ -1,0 +1,29 @@
+# راهنمای دیپلوی خودکار و دستی (AgriManage - avinia.ir)
+
+## اطلاعات سرور و مقصد
+- **دامنه:** `avinia.ir`
+- **مسیر ریپو و مقصد بیلد روی cPanel:** `/home/mjzgukzg/repositories/agrimanage`
+
+---
+
+## ۱. دیپلوی خودکار با GitHub Actions (FTP)
+
+با هر بار **Push** روی برنچ **`main`**، ورک‌فلو `.github/workflows/deploy.yml` به صورت خودکار اجرا می‌شود:
+1. کد پروژه دریافت و با **Node.js 20** آماده می‌شود (`npm ci`).
+2. بیلد نهایی تولید می‌شود (`npm run build`) و فایل `.htaccess` (در صورت وجود) داخل `dist` کپی می‌گردد.
+3. محتویات `./dist/` از طریق FTP مستقیماً به مسیر **`/repositories/agrimanage/`** روی سرور آپلود می‌شود.
+
+### Secretهای لازم در GitHub
+در مخزن GitHub به مسیر `Settings -> Secrets and variables -> Actions` بروید و این ۳ مورد را ثبت کنید:
+
+| نام Secret | توضیح |
+|---|---|
+| `CPANEL_FTP_SERVER` | آدرس سرور FTP هاست (مثلاً `ftp.avinia.ir` یا IP سرور) |
+| `CPANEL_FTP_USERNAME` | نام کاربری اکانت FTP متصل به ریشه اکانت سی‌پنل |
+| `CPANEL_FTP_PASSWORD` | رمز عبور اکانت FTP |
+
+---
+
+## ۲. دیپلوی دستی روی سرور
+- **از طریق cPanel Git Version Control (`.cpanel.yml`):** فایل‌های داخل `dist` در همین مسیر `/home/mjzgukzg/repositories/agrimanage` کپی/به‌روزرسانی شده و `tmp/restart.txt` ساخته می‌شود.
+- **از طریق ترمینال / SSH (`update.sh`):** بیلد داخل `/home/mjzgukzg/repositories/agrimanage` اجرا شده، خروجی `dist` در همین پوشه به‌روز می‌ماند و در پایان `tmp/restart.txt` برای ری‌استارت Node/LiteSpeed ساخته می‌شود.

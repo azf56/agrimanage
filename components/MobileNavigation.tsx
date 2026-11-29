@@ -7,14 +7,14 @@ import {
   MessageSquare,
   Wifi,
   WifiOff,
-  RefreshCw,
-  Database
+  RefreshCw
 } from 'lucide-react';
-import { ActiveTab } from './Sidebar';
+import { ActiveTab, User } from '../types';
 
 interface MobileNavigationProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
+  currentUser?: User | null;
   isOnline: boolean;
   pendingSyncCount: number;
   onTriggerSync: () => void;

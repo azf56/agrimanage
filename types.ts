@@ -274,6 +274,7 @@ export interface Consultation {
 
 export type ViewType = 
   | 'home'
+  | 'farmer-dossier'
   | 'dashboard'
   | 'arazi'
   | 'visits'
@@ -285,6 +286,20 @@ export type ViewType =
   | 'lookups'
   | 'smart-clinic'
   | 'product-market';
+
+export type ActiveTab =
+  | 'home'
+  | 'farmer-dossier'
+  | 'calendar'
+  | 'owners'
+  | 'arazi'
+  | 'visits'
+  | 'analyses'
+  | 'tasks'
+  | 'map'
+  | 'chat'
+  | 'users'
+  | 'lookups';
 
 export type LookupCategory = 
   | 'pests'              // آفات پسته
@@ -358,6 +373,7 @@ export interface StoreProduct {
   categoryLabel: string;
   activeIngredient: string;
   packSize: string;
+  packSizeValue: number; // مقدار عددی بسته جهت محاسبه دقیق بسته‌ها (مثلاً ۲۰ برای گالن ۲۰ لیتری، ۲۵ برای کیسه ۲۵ کیلویی)
   pricePerUnit: number;
   unit: string;
   applicationRatePer1000L: string;
@@ -366,6 +382,7 @@ export interface StoreProduct {
   stockCount?: number;
   description: string;
   matchingKeywords: string[];
+  isStale?: boolean;
 }
 
 export interface MatchedStoreInput {
@@ -383,4 +400,28 @@ export interface StoreIntegrationSettings {
   autoSyncOrders: boolean;
   lastSyncAt?: string;
 }
+
+export interface StoreOrderItem {
+  productId: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  taskId?: string;
+}
+
+export interface StoreOrderRecord {
+  id: string;
+  storeOrderId: string;
+  invoiceNumber?: string;
+  ownerId: string;
+  landId?: string;
+  totalAmount: number;
+  currency: string;
+  status: string;
+  rawSignatureOk: boolean;
+  receivedAt: string;
+  items: StoreOrderItem[];
+}
+
 

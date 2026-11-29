@@ -1,6 +1,7 @@
 import { Task, Land, StoreProduct, MatchedStoreInput } from './types';
 
 // کاتالوگ استاندارد نهاده‌های تخصصی باغات پسته (تطبیق داده شده با بازار نهاده کشاورزی ایران)
+// نکته: این لیست صرفاً به عنوان Fallback حالت آفلاین استفاده می‌شود و دارای علامت isStale: true خواهد بود.
 export const standardStoreProducts: StoreProduct[] = [
   {
     id: 'prod_polygan_soap',
@@ -10,8 +11,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'شوینده و آفت‌کش ارگانیک',
     activeIngredient: 'Potassium Salts of Fatty Acids (صابون پتاسیمی)',
     packSize: 'گالن ۲۰ لیتری',
+    packSizeValue: 20, // مقدار عددی بسته
     pricePerUnit: 1850000,
-    unit: 'گالن',
+    unit: 'لیتر',
     applicationRatePer1000L: '۲ الی ۲.۵ لیتر در ۱۰۰۰ لیتر آب',
     standardRatePerHectare: 2.5, // لیتر در هکتار
     inStock: true,
@@ -27,8 +29,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'کود تقویتی و ضد لکه',
     activeIngredient: 'Calcium 12% + Boron 2% (کلسیم و بور کمپلکس شده)',
     packSize: 'بطری ۵ لیتری',
+    packSizeValue: 5,
     pricePerUnit: 1450000,
-    unit: 'بطری ۵ لیتری',
+    unit: 'لیتر',
     applicationRatePer1000L: '۲ لیتر در ۱۰۰۰ لیتر آب',
     standardRatePerHectare: 2.0, // لیتر در هکتار
     inStock: true,
@@ -44,8 +47,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'کود پرکننده مغز',
     activeIngredient: 'Potassium Sulfate (K2O 50% + S 18%)',
     packSize: 'کیسه ۲۵ کیلوگرمی',
+    packSizeValue: 25,
     pricePerUnit: 2950000,
-    unit: 'کیسه ۲۵ کیلویی',
+    unit: 'کیلوگرم',
     applicationRatePer1000L: '۵ کیلوگرم در ۱۰۰۰ لیتر محلول‌پاشی یا ۲۵ کیلوگرم در هکتار همراه آب آبیاری',
     standardRatePerHectare: 15, // کیلوگرم در هکتار
     inStock: true,
@@ -61,8 +65,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'کود ریزمغذی برگی',
     activeIngredient: 'Zinc EDTA 14%',
     packSize: 'بسته ۱ کیلوگرمی',
+    packSizeValue: 1,
     pricePerUnit: 420000,
-    unit: 'بسته ۱ کیلویی',
+    unit: 'کیلوگرم',
     applicationRatePer1000L: '۱ تا ۱.۵ کیلوگرم در ۱۰۰۰ لیتر آب',
     standardRatePerHectare: 1.2,
     inStock: true,
@@ -78,6 +83,7 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'سموم دفع آفات',
     activeIngredient: 'Spirodiclofen 240 g/L',
     packSize: 'بطری ۱ لیتری',
+    packSizeValue: 1,
     pricePerUnit: 2100000,
     unit: 'لیتر',
     applicationRatePer1000L: '۰.۴ الی ۰.۵ لیتر در ۱۰۰۰ لیتر آب',
@@ -95,6 +101,7 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'محرک رشد و ضد تنش',
     activeIngredient: 'Ascophyllum Nodosum Extract 100% + Betaines',
     packSize: 'بطری ۱ لیتری',
+    packSizeValue: 1,
     pricePerUnit: 890000,
     unit: 'لیتر',
     applicationRatePer1000L: '۱ الی ۱.۵ لیتر در ۱۰۰۰ لیتر آب',
@@ -112,8 +119,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'حفاظتی و دافع فیزیکی',
     activeIngredient: 'Processed Aluminum Silicate 95%',
     packSize: 'کیسه ۲۵ کیلوگرمی',
+    packSizeValue: 25,
     pricePerUnit: 850000,
-    unit: 'کیسه ۲۵ کیلویی',
+    unit: 'کیلوگرم',
     applicationRatePer1000L: '۴۰ تا ۵۰ کیلوگرم در ۱۰۰۰ لیتر آب',
     standardRatePerHectare: 40,
     inStock: true,
@@ -129,8 +137,9 @@ export const standardStoreProducts: StoreProduct[] = [
     categoryLabel: 'ترکیبات گوگردی',
     activeIngredient: 'Elemental Sulfur 80% micronized',
     packSize: 'گالن ۲۰ لیتری',
+    packSizeValue: 20,
     pricePerUnit: 1650000,
-    unit: 'گالن ۲۰ لیتری',
+    unit: 'لیتر',
     applicationRatePer1000L: '۳ لیتر در ۱۰۰۰ لیتر آب',
     standardRatePerHectare: 3.0,
     inStock: true,
@@ -142,109 +151,84 @@ export const standardStoreProducts: StoreProduct[] = [
 
 /**
  * بررسی هوشمند و تطبیق نهاده‌های فروشگاه بر اساس شرح وظیفه، توصیه کارشناس و مساحت قطعه باغ
+ * بدون fallback پیش‌فرض: اگر تطبیقی نبود matchedInputs خالی برگردانده می‌شود.
  */
-export function matchProductsForTask(task: Task, land?: Land): MatchedStoreInput[] {
+export function matchProductsForTask(task: Task, land?: Land, customCatalog?: StoreProduct[]): MatchedStoreInput[] {
   const content = `${task.title || ''} ${task.description || ''} ${task.sourceRecommendation || ''}`.toLowerCase();
   const area = land?.areaHectares ? Number(land.areaHectares) : 1;
+  const catalog = (customCatalog && customCatalog.length > 0) ? customCatalog : standardStoreProducts;
 
   const matched: MatchedStoreInput[] = [];
 
-  for (const product of standardStoreProducts) {
+  for (const product of catalog) {
     const isKeywordMatched = product.matchingKeywords.some(kw => content.includes(kw.toLowerCase()));
-    const isCategoryMatched = (task.category === 'pest_control' && product.category === 'pesticide') ||
-                              (task.category === 'nutrition' && product.category === 'nutrition');
+    const isCategoryMatched = 
+      (task.category === 'pest_control' && product.category === 'pesticide') ||
+      (task.category === 'nutrition' && product.category === 'nutrition') ||
+      (task.category === 'agronomy' && (product.category === 'soil_conditioner' || product.category === 'equipment'));
 
-    if (isKeywordMatched) {
-      // محاسبه میزان مورد نیاز بر اساس مساحت هکتار باغ
-      const rawAmount = Math.max(1, Math.round(product.standardRatePerHectare * area * 10) / 10);
-      
-      let unitLabel = 'لیتر / کیلوگرم';
-      if (product.unit.includes('گالن')) unitLabel = 'لیتر';
-      else if (product.unit.includes('کیسه')) unitLabel = 'کیلوگرم';
-      else if (product.unit.includes('بطری') || product.unit.includes('لیتر')) unitLabel = 'لیتر';
-      else if (product.unit.includes('بسته')) unitLabel = 'کیلوگرم';
+    // تطبیق بر اساس کلیدواژه به همراه هماهنگی با دسته‌بندی عملیات
+    if (isKeywordMatched && (isCategoryMatched || task.category === 'agronomy')) {
+      // مقدار مصرف دقیق بر اساس استاندارد تعریف‌شده در خود محصول (standardRatePerHectare)
+      const ratePerHa = product.standardRatePerHectare > 0 ? product.standardRatePerHectare : 1;
+      const rawAmount = Math.max(0.1, Math.round(ratePerHa * area * 100) / 100);
 
-      // محاسبه برآورد هزینه حدودی
-      let estimatedCost = 0;
-      if (product.unit.includes('۲۰')) {
-        const galons = Math.ceil(rawAmount / 20);
-        estimatedCost = galons * product.pricePerUnit;
-      } else if (product.unit.includes('۲۵')) {
-        const bags = Math.ceil(rawAmount / 25);
-        estimatedCost = bags * product.pricePerUnit;
-      } else if (product.unit.includes('۵')) {
-        const bottles = Math.ceil(rawAmount / 5);
-        estimatedCost = bottles * product.pricePerUnit;
-      } else {
-        estimatedCost = Math.ceil(rawAmount) * product.pricePerUnit;
-      }
+      // محاسبه تعداد بسته‌ها بر اساس فیلد عددی packSizeValue
+      const packVal = (product.packSizeValue && product.packSizeValue > 0) ? product.packSizeValue : 1;
+      const packsCount = Math.ceil(rawAmount / packVal);
+      const estimatedCost = packsCount * (product.pricePerUnit || 0);
 
       matched.push({
         product,
         recommendedAmount: rawAmount,
-        unit: unitLabel,
+        unit: product.unit,
         estimatedCost,
-        reason: `تطبیق با توصیه: "${task.title}" (مساحت ${area} هکتار)`
+        reason: `تطبیق فنی با "${task.title}" (مساحت ${area} هکتار)`
       });
     }
   }
 
-  // اگر هیچ تطبیق کلمه‌ای نبود اما دسته‌بندی وجود داشت، بر اساس دسته‌بندی ۱ محصول پیش‌فرض ارائه شود
-  if (matched.length === 0) {
-    const fallbackProduct = task.category === 'pest_control' 
-      ? standardStoreProducts[0] // صابون پالیگان
-      : task.category === 'nutrition'
-      ? standardStoreProducts[1] // کلسیم بور
-      : null;
-
-    if (fallbackProduct) {
-      const rawAmount = Math.max(1, Math.round(fallbackProduct.standardRatePerHectare * area * 10) / 10);
-      matched.push({
-        product: fallbackProduct,
-        recommendedAmount: rawAmount,
-        unit: 'لیتر',
-        estimatedCost: Math.ceil(rawAmount) * fallbackProduct.pricePerUnit,
-        reason: `پیشنهاد پایه دسته‌بندی ${task.category === 'pest_control' ? 'آفات' : 'تغذیه'}`
-      });
-    }
-  }
-
+  // طبق دستور: هیچ fallback محصول پیش‌فرضی اضافه نمی‌شود تا نسخه تحمیلی یا فرضی نشود.
   return matched;
 }
 
 /**
  * ایجاد توکن و لینک انتقال سبد به سامانه فروش نهاده‌ها (SSO & Cart Link Generator)
+ * ساخت توکن امن JWT با ۳ دقیقه اعتبار منحصراً در سرور انجام می‌شود.
+ * کلاینت payload و قیمت در URL قرار نمی‌دهد و قیمت نهایی توسط خود فروشگاه محاسبه می‌شود.
  */
-export function generateStoreCartRedirectUrl(
+export async function generateStoreCartRedirectUrl(
   storeUrl: string,
   userMobile: string,
   userName: string,
   landName: string,
-  items: Array<{ productId: string; productName: string; quantity: number; unit: string; price: number }>
-): string {
-  const baseUrl = storeUrl ? storeUrl.replace(/\/+$/, '') : 'https://shop.avinia.ir';
-  
-  // بسته داده امن جهت انتقال به سبد فروشگاه
-  const cartPayload = {
-    user: {
-      mobile: userMobile,
-      name: userName,
-      source: 'agrimanage_applet',
-      timestamp: Date.now()
-    },
-    context: {
-      land: landName,
-      sourceNote: 'نسخه صادر شده از سامانه مدیریت هوشمند پسته (AgriManage)'
-    },
-    items: items.map(i => ({
-      id: i.productId,
-      name: i.productName,
-      qty: i.quantity,
-      unit: i.unit,
-      price: i.price
-    }))
-  };
+  items: Array<{ productId: string; quantity: number }>
+): Promise<string> {
+  const targetStore = storeUrl ? storeUrl.replace(/\/+$/, '') : 'https://shop.avinia.ir';
 
-  const encodedPayload = encodeURIComponent(JSON.stringify(cartPayload));
-  return `${baseUrl}/checkout/prescription-bridge?payload=${encodedPayload}`;
+  try {
+    const response = await fetch('/api/v1/integration/sso-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mobile: userMobile,
+        name: userName,
+        landName,
+        items: items.map(i => ({
+          productId: i.productId,
+          quantity: i.quantity
+        }))
+      })
+    });
+
+    const data = await response.json();
+    if (data.success && data.redirectUrl) {
+      return data.redirectUrl;
+    }
+  } catch (err) {
+    console.error('Failed to get signed SSO URL from server:', err);
+  }
+
+  // در صورت بروز خطای شبکه، کاربر به صفحه اصلی فروشگاه هدایت می‌شود
+  return `${targetStore}/checkout`;
 }
