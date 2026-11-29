@@ -13,14 +13,8 @@
 2. بیلد نهایی تولید می‌شود (`npm run build`) و فایل `.htaccess` (در صورت وجود) داخل `dist` کپی می‌گردد.
 3. محتویات `./dist/` از طریق FTP مستقیماً به مسیر **`/repositories/agrimanage/dist/`** روی سرور آپلود می‌شود.
 
-> **⚠️ نکته مهم بعد از دیپلوی با FTP (جلوگیری از خطای `Cannot find module 'bcryptjs'` و پکیج‌های دیگر):**
-> بیلد سرور (`dist/server.cjs`) با `esbuild --packages=external` ساخته می‌شود و از آن‌جایی که از طریق FTP فقط پوشه `dist` ارسال می‌شود و `node_modules` آپلود نمی‌شود، **بعد از دیپلوی روی سرور (یا هر زمان که `package.json` تغییر کرد) حتماً در مسیر `/home/mjzgukzg/repositories/agrimanage` دستور زیر را اجرا کنید** (یا از بخش **Setup Node.js App** در cPanel دکمه **Run NPM Install** را بزنید) و سپس سرویس را ری‌استارت کنید:
-> ```bash
-> cd /home/mjzgukzg/repositories/agrimanage
-> npm install --omit=dev --no-audit --no-fund
-> mkdir -p tmp && touch tmp/restart.txt
-> ```
-> همچنین مطمئن شوید فایل‌های `package.json` و `package-lock.json` به‌روز در همان مسیر `/home/mjzgukzg/repositories/agrimanage` قرار دارند.
+> **نکته اجرای سرور با خروجی `dist`:**
+> بیلد سرور (`dist/server.cjs`) همه وابستگی‌های اجرایی بک‌اند (از جمله `bcryptjs`، `express`، `mysql2`، `cors`، `dotenv` و `@supabase/supabase-js`) را داخل خود باندل می‌کند و فقط `vite` (مربوط به محیط توسعه) external مانده است. بنابراین با آپلود پوشه `dist` از طریق FTP دیگر نیازی به اجرای دستی `npm install` روی سرور نیست و برای اعمال نسخه جدید کافی است در صورت نیاز سرویس Node.js را ری‌استارت کنید (`touch tmp/restart.txt`).
 
 ### Secretهای لازم در GitHub
 در مخزن GitHub به مسیر `Settings -> Secrets and variables -> Actions` بروید و این ۳ مورد را ثبت کنید:
