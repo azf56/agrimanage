@@ -56,6 +56,12 @@ import { StorePrescriptionModal } from './StorePrescriptionModal';
 
 export type DossierInternalTab = 'lands' | 'visits' | 'analyses' | 'tasks' | 'chat';
 
+export interface DossierQuickActionPayload {
+  target: 'arazi' | 'visits' | 'analyses' | 'tasks';
+  ownerId?: string;
+  landId?: string;
+}
+
 interface FarmerDossierTabProps {
   user: User | null;
   owners: Owner[];
@@ -68,7 +74,10 @@ interface FarmerDossierTabProps {
   setTasks: (data: Task[] | ((prev: Task[]) => Task[])) => void;
   messages: Message[];
   setMessages: (data: Message[] | ((prev: Message[]) => Message[])) => void;
-  onNavigate?: (tab: ActiveTab) => void;
+  onNavigate?: (tab: ActiveTab, ownerId?: string) => void;
+  onQuickAction?: (payload: DossierQuickActionPayload) => void;
+  selectedOwnerId?: string;
+  onSelectedOwnerChange?: (ownerId: string) => void;
 }
 
 const normalizeSearchText = (val?: string | number | null): string => {
@@ -126,11 +135,15 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
   setTasks,
   messages,
   setMessages,
-  onNavigate
+  onNavigate,
+  onQuickAction,
+  selectedOwnerId: controlledOwnerId,
+  onSelectedOwnerChange
 }) => {
   // Search & Farmer Selection
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(owners[0]?.id || '');
+  const [internalSelectedOwnerId, setInternalSelectedOwnerId] = useState<string>(owners[0]?.id || '');
+  const selectedOwnerId = controlledOwnerId !== undefined && controlledOwnerId !== '' ? controlledOwnerId : internalSelectedOwnerId;
   const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
 
   // Internal Tabs
@@ -175,9 +188,12 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
   }, [owners, selectedOwnerId, matchingOwners]);
 
   const handleSelectOwner = (owner: Owner) => {
-    setSelectedOwnerId(owner.id);
+    setInternalSelectedOwnerId(owner.id);
+    onSelectedOwnerChange?.(owner.id);
     setSelectedLandFilter('all');
     setVisitDateFilter('');
+    setVisitStatusFilter('all');
+    setTaskStatusFilter('all');
     setIsSearchFocused(false);
   };
 
@@ -437,6 +453,78 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
     { id: 'chat', label: 'گفتگوها', icon: MessageSquare, count: farmerMessages.length }
   ];
 
+  const preferredLandId =
+    selectedLandFilter !== 'all' && farmerLandIds.has(selectedLandFilter)
+      ? selectedLandFilter
+      : farmerLands[0]?.id;
+
+  const primaryAction: {
+    label: string;
+    Icon: React.FC<{ className?: string }>;
+    onClick: () => void;
+  } | null = useMemo(() => {
+    if (!selectedOwner || user?.role === 'farmer') return null;
+
+    switch (activeInternalTab) {
+      case 'lands':
+        if (!onQuickAction) return null;
+        return {
+          label: 'ثبت باغ جدید',
+          Icon: Trees,
+          onClick: () =>
+            onQuickAction({
+              target: 'arazi',
+              ownerId: selectedOwner.id
+            })
+        };
+      case 'visits':
+        if (!onQuickAction && !onNavigate) return null;
+        return {
+          label: 'ثبت بازدید جدید',
+          Icon: ClipboardCheck,
+          onClick: () =>
+            onQuickAction
+              ? onQuickAction({
+                  target: 'visits',
+                  ownerId: selectedOwner.id,
+                  landId: preferredLandId
+                })
+              : onNavigate?.('visits')
+        };
+      case 'analyses':
+        if (!onQuickAction && !onNavigate) return null;
+        return {
+          label: 'ثبت آزمایش جدید',
+          Icon: FlaskConical,
+          onClick: () =>
+            onQuickAction
+              ? onQuickAction({
+                  target: 'analyses',
+                  ownerId: selectedOwner.id,
+                  landId: preferredLandId
+                })
+              : onNavigate?.('analyses')
+        };
+      case 'tasks':
+        if (!onQuickAction && !onNavigate) return null;
+        return {
+          label: 'ثبت توصیه جدید',
+          Icon: CheckSquare,
+          onClick: () =>
+            onQuickAction
+              ? onQuickAction({
+                  target: 'tasks',
+                  ownerId: selectedOwner.id,
+                  landId: preferredLandId
+                })
+              : onNavigate?.('tasks')
+        };
+      case 'chat':
+      default:
+        return null;
+    }
+  }, [activeInternalTab, selectedOwner, user?.role, onQuickAction, onNavigate, preferredLandId]);
+
   return (
     <div className="space-y-6 pb-10">
       {/* 1. Top Search & Farmer Selector Header */}
@@ -648,24 +736,28 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
                 </div>
               </div>
 
-              {onNavigate && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('visits')}
-                    className="bg-white/15 hover:bg-white/25 border border-white/20 text-white px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5"
-                  >
-                    <ClipboardCheck className="w-4 h-4" />
-                    ثبت بازدید جدید
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('map')}
-                    className="bg-white text-emerald-900 hover:bg-emerald-50 px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-xs"
-                  >
-                    <MapPin className="w-4 h-4 text-emerald-700" />
-                    نقشه باغات
-                  </button>
+              {(primaryAction || onNavigate) && (
+                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                  {primaryAction && (
+                    <button
+                      type="button"
+                      onClick={primaryAction.onClick}
+                      className="flex-1 sm:flex-initial justify-center bg-white/15 hover:bg-white/25 border border-white/20 text-white px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5"
+                    >
+                      <primaryAction.Icon className="w-4 h-4 shrink-0" />
+                      <span>{primaryAction.label}</span>
+                    </button>
+                  )}
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('map', selectedOwner.id)}
+                      className="flex-1 sm:flex-initial justify-center bg-white text-emerald-900 hover:bg-emerald-50 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-xs"
+                    >
+                      <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>نقشه باغات</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

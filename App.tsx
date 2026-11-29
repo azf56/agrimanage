@@ -82,6 +82,14 @@ export const App: React.FC = () => {
   const [showCpanelModal, setShowCpanelModal] = useState(false);
   const [showStoreHubModal, setShowStoreHubModal] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [quickCreateRequest, setQuickCreateRequest] = useState<{
+    target: 'arazi' | 'visits' | 'analyses' | 'tasks';
+    ownerId?: string;
+    landId?: string;
+    nonce: number;
+  } | null>(null);
+  const [dossierOwnerFilter, setDossierOwnerFilter] = useState<string | null>(null);
+  const [dossierSelectedOwnerId, setDossierSelectedOwnerId] = useState<string>('');
 
   // Offline Engine & Network Sync States
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -406,13 +414,18 @@ export const App: React.FC = () => {
 
   const currentTabInfo = getTabLabel(activeTab);
 
+  const handleMenuNavigate = (tab: ActiveTab) => {
+    setDossierOwnerFilter(null);
+    setActiveTab(tab);
+  };
+
   return (
     <div className="min-h-screen bg-[#f4f7f5] text-gray-800 font-sans flex antialiased selection:bg-emerald-200 pb-20 sm:pb-0">
       
       {/* 1. Modern Responsive Sidebar */}
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleMenuNavigate}
         araziSubTab={araziSubTab}
         setAraziSubTab={setAraziSubTab}
         currentUser={currentUser}
@@ -567,6 +580,38 @@ export const App: React.FC = () => {
         {/* Main Content Area */}
         <main className="px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full max-w-7xl mx-auto space-y-6">
           
+          {/* Active Dossier Owner Scope Banner */}
+          {dossierOwnerFilter && activeTab !== 'farmer-dossier' && (() => {
+            const scopedOwner = owners.find(o => o.id === dossierOwnerFilter);
+            if (!scopedOwner) return null;
+            return (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="font-bold text-emerald-950">
+                  فیلتر پرونده باغدار فعال است: <span className="font-black text-emerald-800">{scopedOwner.name}</span> (فقط باغات، بازدیدها و آزمایشات این مالک نمایش داده و ثبت می‌شوند)
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDossierSelectedOwnerId(scopedOwner.id);
+                      setActiveTab('farmer-dossier');
+                    }}
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-xl font-black transition"
+                  >
+                    بازگشت به پرونده باغدار
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDossierOwnerFilter(null)}
+                    className="bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 px-3 py-1.5 rounded-xl font-bold transition"
+                  >
+                    نمایش کل سامانه
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Tab Content Router */}
           <div className="min-h-[500px]">
           {activeTab === 'farmer-dossier' && canAccessDossier && (
@@ -582,7 +627,28 @@ export const App: React.FC = () => {
               setTasks={handleUpdateTasks}
               messages={messages}
               setMessages={handleUpdateMessages}
-              onNavigate={(tab) => setActiveTab(tab)}
+              selectedOwnerId={dossierSelectedOwnerId}
+              onSelectedOwnerChange={(id) => setDossierSelectedOwnerId(id)}
+              onNavigate={(tab, ownerId) => {
+                setDossierOwnerFilter(ownerId || null);
+                setActiveTab(tab);
+              }}
+              onQuickAction={({ target, ownerId, landId }) => {
+                if (target === 'arazi') {
+                  setAraziSubTab('lands');
+                }
+                if (ownerId) {
+                  setDossierSelectedOwnerId(ownerId);
+                }
+                setDossierOwnerFilter(ownerId || null);
+                setActiveTab(target);
+                setQuickCreateRequest({
+                  target,
+                  ownerId,
+                  landId,
+                  nonce: Date.now()
+                });
+              }}
             />
           )}
 
@@ -631,6 +697,13 @@ export const App: React.FC = () => {
                 setAraziSubTab(tab);
                 setActiveTab('arazi');
               }}
+              ownerFilter={dossierOwnerFilter || undefined}
+              externalCreateLandTrigger={
+                quickCreateRequest?.target === 'arazi'
+                  ? { nonce: quickCreateRequest.nonce, ownerId: quickCreateRequest.ownerId }
+                  : null
+              }
+              onExternalCreateHandled={() => setQuickCreateRequest(null)}
             />
           )}
 
@@ -645,6 +718,13 @@ export const App: React.FC = () => {
               user={currentUser}
               lookups={lookups}
               onNavigateToTasks={() => setActiveTab('tasks')}
+              ownerFilter={dossierOwnerFilter || undefined}
+              externalCreateTrigger={
+                quickCreateRequest?.target === 'visits'
+                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
+                  : null
+              }
+              onExternalCreateHandled={() => setQuickCreateRequest(null)}
             />
           )}
 
@@ -656,6 +736,13 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               lookups={lookups}
+              ownerFilter={dossierOwnerFilter || undefined}
+              externalCreateTrigger={
+                quickCreateRequest?.target === 'analyses'
+                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
+                  : null
+              }
+              onExternalCreateHandled={() => setQuickCreateRequest(null)}
             />
           )}
 
@@ -669,16 +756,36 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               onNavigateToVisits={() => setActiveTab('visits')}
+              ownerFilter={dossierOwnerFilter || undefined}
+              externalCreateTrigger={
+                quickCreateRequest?.target === 'tasks'
+                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
+                  : null
+              }
+              onExternalCreateHandled={() => setQuickCreateRequest(null)}
             />
           )}
 
-          {activeTab === 'map' && (
-            <MapReport
-              lands={visibleLands}
-              waterSources={visibleWaterSources}
-              labAnalyses={visibleLabAnalyses}
-            />
-          )}
+          {activeTab === 'map' && (() => {
+            const mapLands = dossierOwnerFilter
+              ? visibleLands.filter(l => l.ownerId === dossierOwnerFilter || l.farmerId === dossierOwnerFilter)
+              : visibleLands;
+            const mapLandIds = new Set(mapLands.map(l => l.id));
+            const mapWaterIds = new Set(mapLands.map(l => l.waterSourceId).filter(Boolean));
+            const mapWaterSources = dossierOwnerFilter
+              ? visibleWaterSources.filter(w => mapWaterIds.has(w.id))
+              : visibleWaterSources;
+            const mapLabAnalyses = dossierOwnerFilter
+              ? visibleLabAnalyses.filter(a => mapLandIds.has(a.landId))
+              : visibleLabAnalyses;
+            return (
+              <MapReport
+                lands={mapLands}
+                waterSources={mapWaterSources}
+                labAnalyses={mapLabAnalyses}
+              />
+            );
+          })()}
 
           {activeTab === 'chat' && (
             <ChatTab
@@ -724,7 +831,7 @@ export const App: React.FC = () => {
       {/* Mobile Touch Bottom Navigation */}
       <MobileNavigation
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleMenuNavigate}
         currentUser={currentUser}
         isOnline={isOnline}
         pendingSyncCount={pendingSyncCount}

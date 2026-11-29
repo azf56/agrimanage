@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Task, Land, Owner, User, TaskCategory, Visit } from '../types';
 import { 
   ClipboardCheck, Plus, Search, CheckCircle2, Clock, AlertTriangle, ShieldAlert, 
@@ -20,6 +20,9 @@ interface TasksTabProps {
   owners: Owner[];
   user: User | null;
   onNavigateToVisits?: () => void;
+  ownerFilter?: string;
+  externalCreateTrigger?: { nonce: number; landId?: string } | null;
+  onExternalCreateHandled?: () => void;
 }
 
 export const TasksTab: React.FC<TasksTabProps> = ({
@@ -30,7 +33,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   lands,
   owners,
   user,
-  onNavigateToVisits
+  onNavigateToVisits,
+  ownerFilter,
+  externalCreateTrigger,
+  onExternalCreateHandled
 }) => {
   // Main Sub-tabs: 'tasks' (Approved Guidelines & Tasks) vs 'recommendations' (Field Visit Recommendations)
   const [activeSubTab, setActiveSubTab] = useState<'tasks' | 'recommendations'>('tasks');
@@ -71,14 +77,59 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [farmerActionTask, setFarmerActionTask] = useState<Task | null>(null);
   const [farmerNoteInput, setFarmerNoteInput] = useState('');
 
-  // Manual Task creation form
-  const [form, setForm] = useState<Partial<Task>>({
-    landId: lands[0]?.id || '',
+  const scopedLands = useMemo(
+    () =>
+      ownerFilter
+        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
+        : lands,
+    [lands, ownerFilter]
+  );
+
+  const scopedLandIds = useMemo(
+    () => new Set(scopedLands.map(l => l.id)),
+    [scopedLands]
+  );
+
+  const scopedTasks = useMemo(
+    () =>
+      ownerFilter
+        ? tasks.filter(t => scopedLandIds.has(t.landId))
+        : tasks,
+    [tasks, ownerFilter, scopedLandIds]
+  );
+
+  const scopedVisits = useMemo(
+    () =>
+      ownerFilter
+        ? visits.filter(v => scopedLandIds.has(v.landId))
+        : visits,
+    [visits, ownerFilter, scopedLandIds]
+  );
+
+  const createEmptyTaskForm = (defaultLandId = ''): Partial<Task> => ({
+    landId: defaultLandId,
     category: 'pest_control',
     title: '',
     description: '',
     dueDate: getTodayJalali().formatted
   });
+
+  // Manual Task creation form
+  const [form, setForm] = useState<Partial<Task>>(() => createEmptyTaskForm(''));
+
+  useEffect(() => {
+    if (!externalCreateTrigger || user?.role === 'farmer') return;
+    const validLandId =
+      externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
+        ? externalCreateTrigger.landId
+        : scopedLands.length === 1
+        ? scopedLands[0].id
+        : '';
+    setActiveSubTab('tasks');
+    setForm(createEmptyTaskForm(validLandId));
+    setShowModal(true);
+    onExternalCreateHandled?.();
+  }, [externalCreateTrigger?.nonce]);
 
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
@@ -93,17 +144,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   };
 
   // Recommendations extracted from visits that have an expert recommendation or IPM note
-  const visitRecommendations = visits.filter(v => 
+  const visitRecommendations = scopedVisits.filter(v => 
     (v.expertRecommendation && v.expertRecommendation.trim().length > 0) || 
     (v.ipmApplied && v.ipmApplied.trim().length > 0)
   );
 
   // Count pending recommendations that have not yet been converted into tasks
   const pendingRecommendationsCount = visitRecommendations.filter(v => 
-    !v.convertedToTaskId && !tasks.some(t => t.visitId === v.id)
+    !v.convertedToTaskId && !scopedTasks.some(t => t.visitId === v.id)
   ).length;
 
-  const pendingTasksCount = tasks.filter(t => t.farmerDone && !t.isConfirmed).length;
+  const pendingTasksCount = scopedTasks.filter(t => t.farmerDone && !t.isConfirmed).length;
 
   // Save manual task
   const handleSave = (e: React.FormEvent) => {
@@ -129,7 +180,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
     setTasks(prev => [newTask, ...prev]);
     setShowModal(false);
-    setForm({ landId: lands[0]?.id || '', category: 'pest_control', title: '', description: '', dueDate: getTodayJalali().formatted });
+    setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
   };
 
   // Open convert modal for a specific visit recommendation
@@ -278,7 +329,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   };
 
   // Filter tasks
-  const filteredTasks = tasks.filter(t => {
+  const filteredTasks = scopedTasks.filter(t => {
     const matchesSearch = t.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (t.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       getLandName(t.landId).toLowerCase().includes(searchTerm.toLowerCase());
@@ -342,7 +393,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
             {activeSubTab === 'tasks' && user?.role !== 'farmer' && (
               <button
-                onClick={() => setShowModal(true)}
+                onClick={() => {
+                  setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
+                  setShowModal(true);
+                }}
                 className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
               >
                 <Plus className="w-4 h-4" /> دستورالعمل جدید دستی
@@ -367,7 +421,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
               activeSubTab === 'tasks' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
             }`}>
-              {tasks.length}
+              {scopedTasks.length}
             </span>
           </button>
 
@@ -602,7 +656,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 <p className="font-bold text-xs">هیچ دستورالعمل یا وظیفه‌ای با فیلترهای انتخابی یافت نشد.</p>
                 {user?.role !== 'farmer' && (
                   <button
-                    onClick={() => setShowModal(true)}
+                    onClick={() => {
+                      setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
+                      setShowModal(true);
+                    }}
                     className="inline-flex items-center gap-1.5 bg-emerald-700 text-white text-xs font-black px-4 py-2 rounded-xl"
                   >
                     <Plus className="w-4 h-4" /> تعریف دستورالعمل جدید
@@ -656,7 +713,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 className="p-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none"
               >
                 <option value="all">همه باغات پسته</option>
-                {lands.map(l => (
+                {scopedLands.map(l => (
                   <option key={l.id} value={l.id}>{l.name || l.title}</option>
                 ))}
               </select>
@@ -958,14 +1015,21 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">باغ پسته هدف *</label>
                 <select
+                  required
                   className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                  value={form.landId}
+                  value={form.landId || ''}
                   onChange={e => setForm({ ...form, landId: e.target.value })}
                 >
-                  {lands.map(l => (
-                    <option key={l.id} value={l.id}>{l.name || l.title}</option>
+                  <option value="">انتخاب قطعه باغ...</option>
+                  {scopedLands.map(l => (
+                    <option key={l.id} value={l.id}>{l.name || l.title} (مالک: {getOwnerByLand(l.id)})</option>
                   ))}
                 </select>
+                {scopedLands.length === 0 && (
+                  <p className="text-[11px] text-amber-700 font-bold mt-1">
+                    هیچ باغی برای این مالک ثبت نشده است.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -984,11 +1048,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
                 <div>
                   {(() => {
-                    const selLand = lands.find(l => l.id === form.landId);
+                    const selLand = scopedLands.find(l => l.id === form.landId);
                     return (
                       <JalaliDatePicker
                         label="مهلت انجام (تاریخ سررسید)"
-                        placeholder="۱۴۰۴/۰۲/۲۰"
+                        placeholder="انتخاب تاریخ..."
                         value={form.dueDate || ''}
                         latitude={Number(selLand?.latitude) || 30.4067}
                         longitude={Number(selLand?.longitude) || 55.9939}

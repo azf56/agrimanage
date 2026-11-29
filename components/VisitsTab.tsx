@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Visit, Land, Owner, User, LookupItem, Task, TaskCategory } from '../types';
 import { 
   ClipboardCheck, Plus, Search, Edit2, Trash2, CheckCircle2, Clock, AlertTriangle, 
@@ -20,6 +20,9 @@ interface VisitsTabProps {
   user: User | null;
   lookups?: LookupItem[];
   onNavigateToTasks?: () => void;
+  ownerFilter?: string;
+  externalCreateTrigger?: { nonce: number; landId?: string } | null;
+  onExternalCreateHandled?: () => void;
 }
 
 export const VisitsTab: React.FC<VisitsTabProps> = ({
@@ -31,7 +34,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   owners,
   user,
   lookups = [],
-  onNavigateToTasks
+  onNavigateToTasks,
+  ownerFilter,
+  externalCreateTrigger,
+  onExternalCreateHandled
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterApproved, setFilterApproved] = useState<'all' | 'approved' | 'pending'>('all');
@@ -76,11 +82,32 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
     'بحرانی / فراگیر'
   ];
 
+  const scopedLands = useMemo(
+    () =>
+      ownerFilter
+        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
+        : lands,
+    [lands, ownerFilter]
+  );
+
+  const scopedLandIds = useMemo(
+    () => new Set(scopedLands.map(l => l.id)),
+    [scopedLands]
+  );
+
+  const scopedVisits = useMemo(
+    () =>
+      ownerFilter
+        ? visits.filter(v => scopedLandIds.has(v.landId))
+        : visits,
+    [visits, ownerFilter, scopedLandIds]
+  );
+
   const defaultFormValues: Partial<Visit> = {
-    landId: lands[0]?.id || '',
+    landId: '',
     visitDate: getTodayJalali().formatted,
-    cropYearStatus: 'سال بار (ON)',
-    growthStage: 'تشکیل میوه و ارزنو شدن',
+    cropYearStatus: '',
+    growthStage: '',
     // ۱. آفات حشره‌ای
     psyllid: 'بدون آلودگی (سالم)',
     psyllaDensity: 'بدون پوره و تخم (صفر)',
@@ -119,20 +146,20 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
     blankingAndNonSplittingStatus: 'بدون علائم (سالم)',
     zincBoronDeficiencyStatus: 'بدون علائم (سالم)',
     // وضعیت عمومی درخت
-    treeVigor: 'مطلوب',
-    fruitLoad: 'متوسط',
-    earlySplitting: 'بدون مشکل',
-    blankingRate: 'نرمال',
-    irrigationStatus: 'مناسب',
-    soilMoisture: 'مناسب',
+    treeVigor: '',
+    fruitLoad: '',
+    earlySplitting: '',
+    blankingRate: '',
+    irrigationStatus: '',
+    soilMoisture: '',
     nutrientDeficiency: '',
-    weedStatus: 'کنترل شده',
-    temperature: 30,
-    humidity: 25,
-    windSpeed: 10,
-    weatherCondition: 'آفتابی',
-    visitDurationMin: 40,
-    photosTaken: 2,
+    weedStatus: '',
+    temperature: undefined,
+    humidity: undefined,
+    windSpeed: undefined,
+    weatherCondition: '',
+    visitDurationMin: undefined,
+    photosTaken: undefined,
     ipmApplied: '',
     labSampleTaken: false,
     nextVisitDate: '',
@@ -141,6 +168,24 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   };
 
   const [form, setForm] = useState<Partial<Visit>>(defaultFormValues);
+
+  useEffect(() => {
+    if (!externalCreateTrigger || user?.role === 'farmer') return;
+    const validLandId =
+      externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
+        ? externalCreateTrigger.landId
+        : scopedLands.length === 1
+        ? scopedLands[0].id
+        : '';
+    setEditingVisit(null);
+    setForm({
+      ...defaultFormValues,
+      landId: validLandId,
+      visitDate: getTodayJalali().formatted
+    });
+    setShowModal(true);
+    onExternalCreateHandled?.();
+  }, [externalCreateTrigger?.nonce]);
 
   const handleAutoFetchWeather = async () => {
     const selLand = lands.find(l => l.id === form.landId);
@@ -267,7 +312,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
     setVisits(prev => prev.map(v => v.id === id ? { ...v, isApproved: !v.isApproved } : v));
   };
 
-  const filteredVisits = visits.filter(v => {
+  const filteredVisits = scopedVisits.filter(v => {
     const matchesSearch = getLandName(v.landId).toLowerCase().includes(searchTerm.toLowerCase()) ||
       (v.visitDate || '').includes(searchTerm) ||
       (v.psyllid || '').toLowerCase().includes(searchTerm.toLowerCase());
@@ -308,7 +353,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               onClick={() => setFilterApproved('all')}
               className={`px-3 py-1.5 rounded-lg transition ${filterApproved === 'all' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}
             >
-              همه ({visits.length})
+              همه ({scopedVisits.length})
             </button>
             <button
               onClick={() => setFilterApproved('approved')}
@@ -330,7 +375,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                 setEditingVisit(null);
                 setForm({
                   ...defaultFormValues,
-                  landId: lands[0]?.id || '',
+                  landId: scopedLands.length === 1 ? scopedLands[0].id : '',
                   visitDate: getTodayJalali().formatted
                 });
                 setShowModal(true);
@@ -575,20 +620,25 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       onChange={e => setForm({ ...form, landId: e.target.value })}
                     >
                       <option value="">انتخاب قطعه باغ...</option>
-                      {lands.map(l => (
+                      {scopedLands.map(l => (
                         <option key={l.id} value={l.id}>{l.name || l.title} (مالک: {getOwnerByLand(l.id)})</option>
                       ))}
                     </select>
+                    {scopedLands.length === 0 && (
+                      <p className="text-[11px] text-amber-700 font-bold mt-1">
+                        هیچ باغی برای این مالک ثبت نشده است.
+                      </p>
+                    )}
                   </div>
 
                   <div>
                     {(() => {
-                      const selLand = lands.find(l => l.id === form.landId);
+                      const selLand = scopedLands.find(l => l.id === form.landId);
                       return (
                         <JalaliDatePicker
                           required
                           label="تاریخ بازدید"
-                          placeholder="۱۴۰۵/۰۵/۲۵"
+                          placeholder="انتخاب تاریخ..."
                           value={form.visitDate || ''}
                           latitude={Number(selLand?.latitude) || 30.4067}
                           longitude={Number(selLand?.longitude) || 55.9939}
@@ -603,9 +653,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     <label className="text-xs font-black text-gray-700 mb-1 block">وضعیت سال بار</label>
                     <select
                       className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.cropYearStatus || 'سال بار (ON)'}
+                      value={form.cropYearStatus || ''}
                       onChange={e => setForm({ ...form, cropYearStatus: e.target.value })}
                     >
+                      <option value="">-- انتخاب وضعیت سال بار --</option>
                       <option value="سال بار (ON)">سال باردهی (ON - پربار)</option>
                       <option value="سال استراحت (OFF)">سال استراحت (OFF - کم‌بار)</option>
                       <option value="متوسط">متوسط / نرمال</option>
@@ -746,9 +797,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     </label>
                     <select
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.weatherCondition || 'آفتابی'}
+                      value={form.weatherCondition || ''}
                       onChange={e => setForm({ ...form, weatherCondition: e.target.value })}
                     >
+                      <option value="">-- انتخاب وضعیت آب و هوا --</option>
                       <option value="آفتابی">☀️ آفتابی و صاف</option>
                       <option value="صاف و گرم">☀️ صاف و گرم</option>
                       <option value="نیمه ابری">⛅ نیمه ابری</option>
@@ -1386,9 +1438,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     <label className="text-xs font-black text-gray-700 mb-1 block">شادابی و رشد رویشی</label>
                     <select
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.treeVigor || 'مطلوب'}
+                      value={form.treeVigor || ''}
                       onChange={e => setForm({ ...form, treeVigor: e.target.value })}
                     >
+                      <option value="">-- انتخاب --</option>
                       <option value="عالی و پررشد">عالی و پررشد</option>
                       <option value="مطلوب">مطلوب</option>
                       <option value="ضعیف">ضعیف و کم‌برگ</option>
@@ -1400,9 +1453,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     <label className="text-xs font-black text-gray-700 mb-1 block">بار محصول و خوشه‌ها</label>
                     <select
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.fruitLoad || 'متوسط'}
+                      value={form.fruitLoad || ''}
                       onChange={e => setForm({ ...form, fruitLoad: e.target.value })}
                     >
+                      <option value="">-- انتخاب --</option>
                       <option value="خیلی پربار">خیلی پربار</option>
                       <option value="خوب">خوب</option>
                       <option value="متوسط">متوسط</option>

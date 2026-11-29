@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Owner, Land, WaterSource, User, LookupItem } from '../types';
 import { Trees, Droplets, Users, Plus, Search, Edit2, Trash2, MapPin, Check, X, Phone, UserCheck, Shield, Sparkles, Info, ArrowLeft, ExternalLink } from 'lucide-react';
 import OSMMapPicker from './OSMMapPicker';
@@ -15,6 +15,9 @@ interface AraziTabProps {
   lookups?: LookupItem[];
   activeSubTab?: 'lands' | 'owners' | 'water';
   onSubTabChange?: (tab: 'lands' | 'owners' | 'water') => void;
+  ownerFilter?: string;
+  externalCreateLandTrigger?: { nonce: number; ownerId?: string } | null;
+  onExternalCreateHandled?: () => void;
 }
 
 export const AraziTab: React.FC<AraziTabProps> = ({
@@ -27,7 +30,10 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   user,
   lookups = [],
   activeSubTab,
-  onSubTabChange
+  onSubTabChange,
+  ownerFilter,
+  externalCreateLandTrigger,
+  onExternalCreateHandled
 }) => {
   const isFarmer = user?.role === 'farmer';
   const [subTab, setSubTabState] = useState<'lands' | 'owners' | 'water'>(
@@ -61,19 +67,76 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   const [showWaterModal, setShowWaterModal] = useState(false);
   const [editingWater, setEditingWater] = useState<WaterSource | null>(null);
 
-  // Land Form
-  const [landForm, setLandForm] = useState<Partial<Land>>({
+  const scopedOwners = useMemo(
+    () => (ownerFilter ? owners.filter(o => o.id === ownerFilter) : owners),
+    [owners, ownerFilter]
+  );
+
+  const scopedLands = useMemo(
+    () =>
+      ownerFilter
+        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
+        : lands,
+    [lands, ownerFilter]
+  );
+
+  const scopedWaterIds = useMemo(
+    () => new Set(scopedLands.map(l => l.waterSourceId).filter(Boolean)),
+    [scopedLands]
+  );
+
+  const scopedWaterSources = useMemo(
+    () =>
+      ownerFilter
+        ? waterSources.filter(w => scopedWaterIds.has(w.id))
+        : waterSources,
+    [waterSources, ownerFilter, scopedWaterIds]
+  );
+
+  const createEmptyLandForm = (defaultOwnerId = ''): Partial<Land> => ({
     name: '',
-    areaHectares: 1.0,
-    ownerId: '',
+    areaHectares: undefined,
+    area: undefined,
+    ownerId: defaultOwnerId,
+    farmerId: defaultOwnerId || undefined,
     waterSourceId: '',
-    pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
-    plantingYear: 1390,
-    irrigationSystem: 'قطره‌ای تحت فشار',
-    irrigationPeriod: '۲۴ روزه',
-    latitude: 35.118,
-    longitude: 57.184
+    pistachioRootstock: '',
+    plantingYear: undefined,
+    irrigationSystem: '',
+    irrigationPeriod: '',
+    latitude: undefined,
+    longitude: undefined
   });
+
+  const createEmptyWaterForm = (): Partial<WaterSource> => ({
+    name: '',
+    wellDepth: undefined,
+    flowRate: '',
+    waterEc: '',
+    waterPh: '',
+    waterSar: '',
+    latitude: undefined,
+    longitude: undefined
+  });
+
+  // Land Form
+  const [landForm, setLandForm] = useState<Partial<Land>>(() =>
+    createEmptyLandForm(ownerFilter || '')
+  );
+
+  useEffect(() => {
+    if (!externalCreateLandTrigger || isFarmer) return;
+    const validOwnerId =
+      externalCreateLandTrigger.ownerId &&
+      (!ownerFilter || externalCreateLandTrigger.ownerId === ownerFilter)
+        ? externalCreateLandTrigger.ownerId
+        : ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '');
+    setSubTabState('lands');
+    setEditingLand(null);
+    setLandForm(createEmptyLandForm(validOwnerId));
+    setShowLandModal(true);
+    onExternalCreateHandled?.();
+  }, [externalCreateLandTrigger?.nonce]);
 
   // Owner Form
   const [ownerForm, setOwnerForm] = useState<Partial<Owner>>({
@@ -84,16 +147,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   });
 
   // Water Form
-  const [waterForm, setWaterForm] = useState<Partial<WaterSource>>({
-    name: '',
-    wellDepth: 100,
-    flowRate: '۳۰ لیتر بر ثانیه',
-    waterEc: '۲.۵',
-    waterPh: '۷.۶',
-    waterSar: '۳.۰',
-    latitude: 35.116,
-    longitude: 57.181
-  });
+  const [waterForm, setWaterForm] = useState<Partial<WaterSource>>(() =>
+    createEmptyWaterForm()
+  );
 
   // Handle Land Submit
   const handleSaveLand = (e: React.FormEvent) => {
@@ -165,9 +221,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   const getOwnerName = (id: string) => owners.find(o => o.id === id)?.name || 'نامشخص';
   const getWaterName = (id?: string) => waterSources.find(w => w.id === id)?.name || 'تعریف نشده';
 
-  const filteredLands = lands.filter(l => (l.name || l.title || '').toLowerCase().includes(searchTerm.toLowerCase()) || getOwnerName(l.ownerId).toLowerCase().includes(searchTerm.toLowerCase()));
-  const filteredOwners = owners.filter(o => o.name.toLowerCase().includes(searchTerm.toLowerCase()) || o.mobile.includes(searchTerm) || o.nationalId.includes(searchTerm));
-  const filteredWater = waterSources.filter(w => w.name.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredLands = scopedLands.filter(l => (l.name || l.title || '').toLowerCase().includes(searchTerm.toLowerCase()) || getOwnerName(l.ownerId).toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredOwners = scopedOwners.filter(o => o.name.toLowerCase().includes(searchTerm.toLowerCase()) || o.mobile.includes(searchTerm) || o.nationalId.includes(searchTerm));
+  const filteredWater = scopedWaterSources.filter(w => w.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
   return (
     <div className="space-y-6">
@@ -191,26 +247,26 @@ export const AraziTab: React.FC<AraziTabProps> = ({
 
         {!isFarmer && (
           <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-            <button
-              onClick={() => {
-                setEditingOwner(null);
-                setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
-                setShowOwnerModal(true);
-              }}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition"
-            >
-              <Plus className="w-4 h-4" /> ثبت مالک جدید
-            </button>
+            {!ownerFilter && (
+              <button
+                onClick={() => {
+                  setEditingOwner(null);
+                  setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
+                  setShowOwnerModal(true);
+                }}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition"
+              >
+                <Plus className="w-4 h-4" /> ثبت مالک جدید
+              </button>
+            )}
             <button
               onClick={() => {
                 setEditingLand(null);
-                setLandForm({
-                  name: '', areaHectares: 1.0, ownerId: owners[0]?.id || '',
-                  waterSourceId: waterSources[0]?.id || '',
-                  pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
-                  plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
-                  irrigationPeriod: '۲۴ روزه', latitude: 35.118, longitude: 57.184
-                });
+                setLandForm(
+                  createEmptyLandForm(
+                    ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '')
+                  )
+                );
                 setShowLandModal(true);
               }}
               className="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition"
@@ -231,7 +287,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 subTab === 'owners' ? 'bg-blue-600 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              <Users className="w-4 h-4" /> ۱. مالکان و باغداران ({owners.length})
+              <Users className="w-4 h-4" /> ۱. مالکان و باغداران ({scopedOwners.length})
             </button>
           )}
           <button
@@ -240,7 +296,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
               subTab === 'lands' ? 'bg-emerald-700 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <Trees className="w-4 h-4" /> {isFarmer ? `باغات پسته من (${lands.length})` : `۲. باغات پسته (${lands.length})`}
+            <Trees className="w-4 h-4" /> {isFarmer ? `باغات پسته من (${scopedLands.length})` : `۲. باغات پسته (${scopedLands.length})`}
           </button>
           <button
             onClick={() => setSubTab('water')}
@@ -248,7 +304,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
               subTab === 'water' ? 'bg-teal-700 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <Droplets className="w-4 h-4" /> {isFarmer ? `منابع آب (${waterSources.length})` : `۳. منابع آب و چاه‌ها (${waterSources.length})`}
+            <Droplets className="w-4 h-4" /> {isFarmer ? `منابع آب (${scopedWaterSources.length})` : `۳. منابع آب و چاه‌ها (${scopedWaterSources.length})`}
           </button>
         </div>
 
@@ -268,13 +324,11 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             <button
               onClick={() => {
                 setEditingLand(null);
-                setLandForm({
-                  name: '', areaHectares: 1.0, ownerId: owners[0]?.id || '',
-                  waterSourceId: waterSources[0]?.id || '',
-                  pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
-                  plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
-                  irrigationPeriod: '۲۴ روزه', latitude: 35.118, longitude: 57.184
-                });
+                setLandForm(
+                  createEmptyLandForm(
+                    ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '')
+                  )
+                );
                 setShowLandModal(true);
               }}
               className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
@@ -283,7 +337,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             </button>
           )}
 
-          {!isFarmer && subTab === 'owners' && (
+          {!isFarmer && !ownerFilter && subTab === 'owners' && (
             <button
               onClick={() => {
                 setEditingOwner(null);
@@ -300,7 +354,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             <button
               onClick={() => {
                 setEditingWater(null);
-                setWaterForm({ name: '', wellDepth: 100, flowRate: '۳۰ لیتر بر ثانیه', waterEc: '۲.۵', waterPh: '۷.۶', waterSar: '۳.۰', latitude: 35.116, longitude: 57.181 });
+                setWaterForm(createEmptyWaterForm());
                 setShowWaterModal(true);
               }}
               className="bg-teal-700 hover:bg-teal-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
@@ -634,33 +688,36 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-xs font-black text-gray-700 block">مالک / باغدار *</label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingOwner(null);
-                        setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
-                        setShowOwnerModal(true);
-                      }}
-                      className="text-[11px] text-blue-700 hover:text-blue-800 font-black flex items-center gap-1 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-lg border border-blue-200 transition"
-                      title="ثبت باغدار جدید در سامانه"
-                    >
-                      <Plus className="w-3 h-3" /> ثبت مالک جدید
-                    </button>
+                    {!ownerFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingOwner(null);
+                          setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
+                          setShowOwnerModal(true);
+                        }}
+                        className="text-[11px] text-blue-700 hover:text-blue-800 font-black flex items-center gap-1 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-lg border border-blue-200 transition"
+                        title="ثبت باغدار جدید در سامانه"
+                      >
+                        <Plus className="w-3 h-3" /> ثبت مالک جدید
+                      </button>
+                    )}
                   </div>
                   <select
                     required
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    disabled={!!ownerFilter && scopedOwners.length === 1}
+                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-80"
                     value={landForm.ownerId || ''}
                     onChange={e => setLandForm({ ...landForm, ownerId: e.target.value, farmerId: e.target.value })}
                   >
                     <option value="">-- انتخاب مالک یا باغدار --</option>
-                    {owners.map(o => (
+                    {scopedOwners.map(o => (
                       <option key={o.id} value={o.id}>
                         {o.name} ({o.mobile} | کد ملی: {o.nationalId})
                       </option>
                     ))}
                   </select>
-                  {owners.length === 0 && (
+                  {scopedOwners.length === 0 && (
                     <p className="text-[11px] text-red-600 font-bold mt-1">
                       ⚠️ هنوز هیچ مالکی ثبت نشده است. لطفاً ابتدا از دکمه بالا «ثبت مالک جدید» را بزنید.
                     </p>
@@ -673,9 +730,13 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                     required
                     type="number"
                     step="0.1"
+                    placeholder="مثال: ۴.۵"
                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                    value={landForm.areaHectares || 1.0}
-                    onChange={e => setLandForm({ ...landForm, areaHectares: parseFloat(e.target.value) || 1.0, area: parseFloat(e.target.value) || 1.0 })}
+                    value={landForm.areaHectares ?? ''}
+                    onChange={e => {
+                      const val = e.target.value === '' ? undefined : parseFloat(e.target.value);
+                      setLandForm({ ...landForm, areaHectares: val, area: val });
+                    }}
                   />
                 </div>
 
@@ -687,7 +748,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                     onChange={e => setLandForm({ ...landForm, waterSourceId: e.target.value })}
                   >
                     <option value="">انتخاب منبع آب...</option>
-                    {waterSources.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                    {scopedWaterSources.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </div>
 
@@ -744,10 +805,12 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">سیستم آبیاری *</label>
                   <select
+                    required
                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                    value={landForm.irrigationSystem || 'قطره‌ای تحت فشار (بابلر / قطره‌چکان)'}
+                    value={landForm.irrigationSystem || ''}
                     onChange={e => setLandForm({ ...landForm, irrigationSystem: e.target.value })}
                   >
+                    <option value="">-- انتخاب سیستم آبیاری --</option>
                     {irrigationItems.length > 0 ? (
                       irrigationItems.map(irr => (
                         <option key={irr.id} value={irr.title}>

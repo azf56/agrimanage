@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { LabAnalysis, Land, Owner, User, LookupItem } from '../types';
 import { FlaskConical, Plus, Search, Edit2, Trash2, FileSpreadsheet, Eye, X, Check, FileText, Layers, Sprout } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
@@ -11,6 +11,9 @@ interface AnalysesTabProps {
   owners: Owner[];
   user: User | null;
   lookups?: LookupItem[];
+  ownerFilter?: string;
+  externalCreateTrigger?: { nonce: number; landId?: string } | null;
+  onExternalCreateHandled?: () => void;
 }
 
 export const AnalysesTab: React.FC<AnalysesTabProps> = ({
@@ -19,7 +22,10 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
   lands,
   owners,
   user,
-  lookups = []
+  lookups = [],
+  ownerFilter,
+  externalCreateTrigger,
+  onExternalCreateHandled
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -28,23 +34,62 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
 
   const soilTextureItems = lookups.filter(l => l.category === 'soil_textures' && l.isActive);
 
-  const [form, setForm] = useState<Partial<LabAnalysis>>({
-    landId: lands[0]?.id || '',
+  const scopedLands = useMemo(
+    () =>
+      ownerFilter
+        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
+        : lands,
+    [lands, ownerFilter]
+  );
+
+  const scopedLandIds = useMemo(
+    () => new Set(scopedLands.map(l => l.id)),
+    [scopedLands]
+  );
+
+  const scopedAnalyses = useMemo(
+    () =>
+      ownerFilter
+        ? labAnalyses.filter(a => scopedLandIds.has(a.landId))
+        : labAnalyses,
+    [labAnalyses, ownerFilter, scopedLandIds]
+  );
+
+  const createEmptyAnalysisForm = (defaultLandId = ''): Partial<LabAnalysis> => ({
+    landId: defaultLandId,
     analysisDate: getTodayJalali().formatted,
-    soilEc: 3.2,
-    soilPh: 7.6,
-    soilTexture: 'شنی لومی (Sandy Loam)',
-    soilTnv: 18.5,
-    soilOc: 0.85,
-    soilSar: 3.1,
-    leafN: 2.3,
-    leafP: 0.16,
-    leafRefK: 1.45,
-    leafFe: 92,
-    leafZn: 18,
-    leafB: 48,
+    soilEc: '',
+    soilPh: '',
+    soilTexture: '',
+    soilTnv: '',
+    soilOc: '',
+    soilSar: '',
+    leafN: '',
+    leafP: '',
+    leafRefK: '',
+    leafFe: '',
+    leafZn: '',
+    leafB: '',
     leafInterpretation: ''
   });
+
+  const [form, setForm] = useState<Partial<LabAnalysis>>(() =>
+    createEmptyAnalysisForm('')
+  );
+
+  useEffect(() => {
+    if (!externalCreateTrigger || user?.role === 'farmer') return;
+    const validLandId =
+      externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
+        ? externalCreateTrigger.landId
+        : scopedLands.length === 1
+        ? scopedLands[0].id
+        : '';
+    setEditingAnalysis(null);
+    setForm(createEmptyAnalysisForm(validLandId));
+    setShowModal(true);
+    onExternalCreateHandled?.();
+  }, [externalCreateTrigger?.nonce]);
 
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
@@ -78,7 +123,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
     setEditingAnalysis(null);
   };
 
-  const filteredAnalyses = labAnalyses.filter(a => {
+  const filteredAnalyses = scopedAnalyses.filter(a => {
     return getLandName(a.landId).toLowerCase().includes(searchTerm.toLowerCase()) ||
       (a.analysisDate || '').includes(searchTerm) ||
       (a.leafInterpretation || '').toLowerCase().includes(searchTerm.toLowerCase());
@@ -114,23 +159,11 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
             <button
               onClick={() => {
                 setEditingAnalysis(null);
-                setForm({
-                  landId: lands[0]?.id || '',
-                  analysisDate: '۱۴۰۴/۰۱/۲۰',
-                  soilEc: 3.2,
-                  soilPh: 7.6,
-                  soilTexture: 'شنی لومی (Sandy Loam)',
-                  soilTnv: 18.5,
-                  soilOc: 0.85,
-                  soilSar: 3.1,
-                  leafN: 2.3,
-                  leafP: 0.16,
-                  leafRefK: 1.45,
-                  leafFe: 92,
-                  leafZn: 18,
-                  leafB: 48,
-                  leafInterpretation: ''
-                });
+                setForm(
+                  createEmptyAnalysisForm(
+                    scopedLands.length === 1 ? scopedLands[0].id : ''
+                  )
+                );
                 setShowModal(true);
               }}
               className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
@@ -263,20 +296,25 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     onChange={e => setForm({ ...form, landId: e.target.value })}
                   >
                     <option value="">انتخاب قطعه باغ...</option>
-                    {lands.map(l => (
+                    {scopedLands.map(l => (
                       <option key={l.id} value={l.id}>{l.name || l.title} (باغدار: {getOwnerByLand(l.id)})</option>
                     ))}
                   </select>
+                  {scopedLands.length === 0 && (
+                    <p className="text-[11px] text-amber-700 font-bold mt-1">
+                      هیچ باغی برای این مالک ثبت نشده است.
+                    </p>
+                  )}
                 </div>
 
                 <div>
                   {(() => {
-                    const selLand = lands.find(l => l.id === form.landId);
+                    const selLand = scopedLands.find(l => l.id === form.landId);
                     return (
                       <JalaliDatePicker
                         required
                         label="تاریخ نمونه‌برداری و آزمایش"
-                        placeholder="۱۴۰۵/۰۵/۲۵"
+                        placeholder="انتخاب تاریخ..."
                         value={form.analysisDate || ''}
                         latitude={Number(selLand?.latitude) || 30.4067}
                         longitude={Number(selLand?.longitude) || 55.9939}
@@ -302,7 +340,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.soilEc || ''}
+                      value={form.soilEc ?? ''}
                       onChange={e => setForm({ ...form, soilEc: e.target.value })}
                     />
                   </div>
@@ -311,7 +349,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.soilPh || ''}
+                      value={form.soilPh ?? ''}
                       onChange={e => setForm({ ...form, soilPh: e.target.value })}
                     />
                   </div>
@@ -345,7 +383,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.soilTnv || ''}
+                      value={form.soilTnv ?? ''}
                       onChange={e => setForm({ ...form, soilTnv: e.target.value })}
                     />
                   </div>
@@ -354,7 +392,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.soilOc || ''}
+                      value={form.soilOc ?? ''}
                       onChange={e => setForm({ ...form, soilOc: e.target.value })}
                     />
                   </div>
@@ -363,7 +401,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.soilSar || ''}
+                      value={form.soilSar ?? ''}
                       onChange={e => setForm({ ...form, soilSar: e.target.value })}
                     />
                   </div>
@@ -384,7 +422,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafN || ''}
+                      value={form.leafN ?? ''}
                       onChange={e => setForm({ ...form, leafN: e.target.value })}
                     />
                   </div>
@@ -393,7 +431,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafP || ''}
+                      value={form.leafP ?? ''}
                       onChange={e => setForm({ ...form, leafP: e.target.value })}
                     />
                   </div>
@@ -402,7 +440,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafRefK || ''}
+                      value={form.leafRefK ?? ''}
                       onChange={e => setForm({ ...form, leafRefK: e.target.value })}
                     />
                   </div>
@@ -411,7 +449,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafFe || ''}
+                      value={form.leafFe ?? ''}
                       onChange={e => setForm({ ...form, leafFe: e.target.value })}
                     />
                   </div>
@@ -420,7 +458,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafZn || ''}
+                      value={form.leafZn ?? ''}
                       onChange={e => setForm({ ...form, leafZn: e.target.value })}
                     />
                   </div>
@@ -429,7 +467,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                     <input
                       type="text"
                       className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.leafB || ''}
+                      value={form.leafB ?? ''}
                       onChange={e => setForm({ ...form, leafB: e.target.value })}
                     />
                   </div>
