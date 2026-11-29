@@ -18,10 +18,8 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Remove stale lockfile if out of sync
-        run: |
-          rm -f package-lock.json
-          npm install --no-audit --no-fund
+      - name: Install Dependencies
+        run: npm install --no-audit --no-fund
 
       - name: Build Project
         run: npm run build
@@ -39,5 +37,5 @@ jobs:
           username: ${{ secrets.CPANEL_FTP_USERNAME }}
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
           local-dir: ./dist/
-          server-dir: /repositories/agrimanage/
+          server-dir: /repositories/agrimanage/dist/
           dangerous-clean-slate: false
