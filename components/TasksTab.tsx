@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Task, Land, Owner, User, TaskCategory, Visit, hasActiveSubscription } from '../types';
+import React, { useState } from 'react';
+import { Task, Land, Owner, User, TaskCategory, Visit } from '../types';
 import { 
   ClipboardCheck, Plus, Search, CheckCircle2, Clock, AlertTriangle, ShieldAlert, 
-  Sprout, Activity, Check, X, UserCheck, Calendar, Sparkles,
-  ArrowRight, CheckCheck, Eye, Sun, Thermometer, Droplets, Wind,
-  ShoppingBag, Globe, Lock, Crown, Trees
+  Sprout, Activity, Check, X, Filter, UserCheck, Calendar, Sparkles, FileText, 
+  ArrowRight, CheckCheck, Eye, Layers, Trees, ShieldCheck, Sun, Thermometer, Droplets, Wind, ExternalLink,
+  ShoppingBag, Globe
 } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { getTodayJalali, toPersianNumbers } from '../jalaliDate';
@@ -20,10 +20,6 @@ interface TasksTabProps {
   owners: Owner[];
   user: User | null;
   onNavigateToVisits?: () => void;
-  ownerFilter?: string;
-  externalCreateTrigger?: { nonce: number; landId?: string } | null;
-  onExternalCreateHandled?: () => void;
-  onOpenRenewal?: () => void;
 }
 
 export const TasksTab: React.FC<TasksTabProps> = ({
@@ -34,14 +30,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   lands,
   owners,
   user,
-  onNavigateToVisits,
-  ownerFilter,
-  externalCreateTrigger,
-  onExternalCreateHandled,
-  onOpenRenewal
+  onNavigateToVisits
 }) => {
-  const isSubscriptionActive = hasActiveSubscription(user);
-  const isFarmerExpired = user?.role === 'farmer' && !isSubscriptionActive;
   // Main Sub-tabs: 'tasks' (Approved Guidelines & Tasks) vs 'recommendations' (Field Visit Recommendations)
   const [activeSubTab, setActiveSubTab] = useState<'tasks' | 'recommendations'>('tasks');
 
@@ -81,59 +71,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [farmerActionTask, setFarmerActionTask] = useState<Task | null>(null);
   const [farmerNoteInput, setFarmerNoteInput] = useState('');
 
-  const scopedLands = useMemo(
-    () =>
-      ownerFilter
-        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
-        : lands,
-    [lands, ownerFilter]
-  );
-
-  const scopedLandIds = useMemo(
-    () => new Set(scopedLands.map(l => l.id)),
-    [scopedLands]
-  );
-
-  const scopedTasks = useMemo(
-    () =>
-      ownerFilter
-        ? tasks.filter(t => scopedLandIds.has(t.landId))
-        : tasks,
-    [tasks, ownerFilter, scopedLandIds]
-  );
-
-  const scopedVisits = useMemo(
-    () =>
-      ownerFilter
-        ? visits.filter(v => scopedLandIds.has(v.landId))
-        : visits,
-    [visits, ownerFilter, scopedLandIds]
-  );
-
-  const createEmptyTaskForm = (defaultLandId = ''): Partial<Task> => ({
-    landId: defaultLandId,
+  // Manual Task creation form
+  const [form, setForm] = useState<Partial<Task>>({
+    landId: lands[0]?.id || '',
     category: 'pest_control',
     title: '',
     description: '',
     dueDate: getTodayJalali().formatted
   });
-
-  // Manual Task creation form
-  const [form, setForm] = useState<Partial<Task>>(() => createEmptyTaskForm(''));
-
-  useEffect(() => {
-    if (!externalCreateTrigger || user?.role === 'farmer' || !isSubscriptionActive) return;
-    const validLandId =
-      externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
-        ? externalCreateTrigger.landId
-        : scopedLands.length === 1
-        ? scopedLands[0].id
-        : '';
-    setActiveSubTab('tasks');
-    setForm(createEmptyTaskForm(validLandId));
-    setShowModal(true);
-    onExternalCreateHandled?.();
-  }, [externalCreateTrigger?.nonce]);
 
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
@@ -148,22 +93,21 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   };
 
   // Recommendations extracted from visits that have an expert recommendation or IPM note
-  const visitRecommendations = scopedVisits.filter(v => 
+  const visitRecommendations = visits.filter(v => 
     (v.expertRecommendation && v.expertRecommendation.trim().length > 0) || 
     (v.ipmApplied && v.ipmApplied.trim().length > 0)
   );
 
   // Count pending recommendations that have not yet been converted into tasks
   const pendingRecommendationsCount = visitRecommendations.filter(v => 
-    !v.convertedToTaskId && !scopedTasks.some(t => t.visitId === v.id)
+    !v.convertedToTaskId && !tasks.some(t => t.visitId === v.id)
   ).length;
 
-  const pendingTasksCount = scopedTasks.filter(t => t.farmerDone && !t.isConfirmed).length;
+  const pendingTasksCount = tasks.filter(t => t.farmerDone && !t.isConfirmed).length;
 
   // Save manual task
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSubscriptionActive) return;
     if (!form.title || !form.landId) {
       alert('عنوان دستورالعمل و انتخاب باغ پسته الزامی است.');
       return;
@@ -185,7 +129,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
     setTasks(prev => [newTask, ...prev]);
     setShowModal(false);
-    setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
+    setForm({ landId: lands[0]?.id || '', category: 'pest_control', title: '', description: '', dueDate: getTodayJalali().formatted });
   };
 
   // Open convert modal for a specific visit recommendation
@@ -216,7 +160,6 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Confirm conversion of recommendation to a new official instruction (Task)
   const handleConfirmConversion = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSubscriptionActive) return;
     if (!convertingVisit || !convertForm.title || !convertForm.landId) {
       alert('عنوان دستورالعمل و انتخاب باغ الزامی است.');
       return;
@@ -263,7 +206,6 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
   // Quick 1-click conversion
   const handleQuickConvert = (visit: Visit) => {
-    if (!isSubscriptionActive) return;
     const newTaskId = Math.random().toString(36).substr(2, 9);
     const land = lands.find(l => l.id === visit.landId);
     const landTitle = land ? (land.name || land.title) : 'باغ پسته';
@@ -311,7 +253,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Farmer reports task done
   const handleFarmerDone = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!farmerActionTask || !isSubscriptionActive) return;
+    if (!farmerActionTask) return;
 
     setTasks(prev => prev.map(t => t.id === farmerActionTask.id ? {
       ...t,
@@ -326,7 +268,6 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
   // Expert confirms task
   const handleConfirmTask = (taskId: string) => {
-    if (!isSubscriptionActive) return;
     setTasks(prev => prev.map(t => t.id === taskId ? {
       ...t,
       isConfirmed: true,
@@ -337,7 +278,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   };
 
   // Filter tasks
-  const filteredTasks = scopedTasks.filter(t => {
+  const filteredTasks = tasks.filter(t => {
     const matchesSearch = t.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (t.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       getLandName(t.landId).toLowerCase().includes(searchTerm.toLowerCase());
@@ -375,81 +316,90 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   return (
     <div className="space-y-6">
       {/* Header controls & Main Sub-tab navigation */}
-      <div className="bg-white p-4 md:p-5 rounded-3xl border border-gray-200/80 shadow-sm space-y-4">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-white p-3.5 md:p-5 rounded-3xl border border-gray-200/80 shadow-sm space-y-3.5">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-emerald-50 text-emerald-800 rounded-2xl border border-emerald-100">
-              <ClipboardCheck className="w-6 h-6" />
+            <div className="p-2.5 md:p-3 bg-emerald-50 text-emerald-800 rounded-2xl border border-emerald-100 shrink-0">
+              <ClipboardCheck className="w-5 h-5 md:w-6 md:h-6" />
             </div>
             <div>
-              <h2 className="text-lg font-black text-gray-800">سامانه دستورالعمل‌ها و توصیه‌های باغبانی (IPM)</h2>
-              <p className="text-xs text-gray-500 font-bold">
+              <h2 className="text-sm sm:text-base md:text-lg font-black text-gray-800">سامانه دستورالعمل‌ها و توصیه‌های باغبانی (IPM)</h2>
+              <p className="text-[11px] sm:text-xs text-gray-500 font-bold">
                 پیوند یکپارچه بازدیدهای کارشناسی با دستورالعمل‌های رسمی و کنترل اجرای باغدار
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          <div
+            className={`grid gap-2 w-full md:w-auto ${
+              activeSubTab === 'tasks' && user?.role !== 'farmer' ? 'grid-cols-2 sm:flex' : 'grid-cols-1 sm:flex'
+            }`}
+          >
             <button
               onClick={() => setShowIntegrationHub(true)}
-              className="bg-teal-700 hover:bg-teal-800 text-white px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
+              className="w-full sm:w-auto justify-center bg-teal-700 hover:bg-teal-800 text-white px-3 sm:px-3.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black flex items-center gap-1.5 shadow-md transition text-center"
               title="مرکز وب‌سرویس و اتصال به سامانه فروش نهاده‌ها"
             >
-              <Globe className="w-4 h-4 text-teal-200" />
-              <span>اتصال به سامانه فروش نهاده‌ها</span>
+              <Globe className="w-4 h-4 text-teal-200 shrink-0" />
+              <span className="sm:hidden">فروشگاه نهاده</span>
+              <span className="hidden sm:inline">اتصال به سامانه فروش نهاده‌ها</span>
             </button>
 
             {activeSubTab === 'tasks' && user?.role !== 'farmer' && (
               <button
-                onClick={() => {
-                  setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
-                  setShowModal(true);
-                }}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
+                onClick={() => setShowModal(true)}
+                className="w-full sm:w-auto justify-center bg-emerald-700 hover:bg-emerald-800 text-white px-3 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black flex items-center gap-1.5 shadow-md transition text-center"
               >
-                <Plus className="w-4 h-4" /> دستورالعمل جدید دستی
+                <Plus className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">دستورالعمل جدید</span>
+                <span className="hidden sm:inline">دستورالعمل جدید دستی</span>
               </button>
             )}
           </div>
-
         </div>
 
-        {/* Sub-tab Switcher: Approved Tasks vs Visit Recommendations */}
-        <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
+        {/* ردیف تب‌های اصلی با عرض یکسان */}
+        <div
+          className={`grid gap-1.5 bg-gray-100 p-1.5 rounded-2xl w-full ${
+            user?.role !== 'farmer' ? 'grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
           <button
             onClick={() => setActiveSubTab('tasks')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition ${
+            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-black transition text-center ${
               activeSubTab === 'tasks'
                 ? 'bg-emerald-700 text-white shadow-sm'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <CheckCheck className="w-4 h-4" />
-            <span>دستورالعمل‌ها و وظایف مصوب</span>
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
+            <CheckCheck className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">دستورالعمل‌ها</span>
+            <span className="hidden sm:inline">دستورالعمل‌ها و وظایف مصوب</span>
+            <span className={`text-[10px] px-1.5 sm:px-2 py-0.5 rounded-full font-mono font-bold shrink-0 ${
               activeSubTab === 'tasks' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
             }`}>
-              {scopedTasks.length}
+              {tasks.length}
             </span>
           </button>
 
           {user?.role !== 'farmer' && (
             <button
               onClick={() => setActiveSubTab('recommendations')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition ${
+              className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-black transition text-center ${
                 activeSubTab === 'recommendations'
                   ? 'bg-emerald-700 text-white shadow-sm'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
-              <span>توصیه‌ها و پیشنهادات پایش میدانی</span>
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">توصیه‌های پایش</span>
+              <span className="hidden sm:inline">توصیه‌ها و پیشنهادات پایش میدانی</span>
               {pendingRecommendationsCount > 0 ? (
-                <span className="text-[10px] bg-amber-500 text-amber-950 px-2 py-0.5 rounded-full font-mono font-bold animate-pulse">
-                  {pendingRecommendationsCount} در انتظار صدور
+                <span className="text-[10px] bg-amber-500 text-amber-950 px-1.5 sm:px-2 py-0.5 rounded-full font-mono font-bold shrink-0">
+                  {pendingRecommendationsCount}
                 </span>
               ) : (
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
+                <span className={`text-[10px] px-1.5 sm:px-2 py-0.5 rounded-full font-mono font-bold shrink-0 ${
                   activeSubTab === 'recommendations' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
                 }`}>
                   {visitRecommendations.length}
@@ -460,99 +410,101 @@ export const TasksTab: React.FC<TasksTabProps> = ({
         </div>
       </div>
 
-      {isFarmerExpired && (
-        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
-            <Lock className="w-4 h-4 text-rose-700 shrink-0" />
-            <span>اشتراک شما به پایان رسیده است. فقط مشاهده دستورالعمل‌ها و سوابق قبلی فعال است و ثبت گزارش جدید غیرفعال می‌باشد.</span>
-          </div>
-          {onOpenRenewal && (
-            <button
-              type="button"
-              onClick={onOpenRenewal}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 shrink-0"
-            >
-              <Crown className="w-3.5 h-3.5" />
-              تمدید اشتراک
-            </button>
-          )}
-        </div>
-      )}
-
       {/* ========================================================================= */}
       {/* SUB-TAB 1: APPROVED INSTRUCTIONS & IPM TASKS */}
       {/* ========================================================================= */}
       {activeSubTab === 'tasks' && (
         <div className="space-y-4">
-          {/* Filter Badges & Search for Tasks */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-gray-200/80 text-xs font-black">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-gray-400 ml-1">دسته:</span>
+          {/* Filter Tabs (uniform grids) & Dedicated Search Row */}
+          <div className="bg-white p-3.5 md:p-4 rounded-3xl border border-gray-200/80 shadow-sm space-y-3 text-[11px] sm:text-xs font-black">
+            {/* ردیف تب‌های دسته‌بندی با عرض یکسان (۲ ردیف روی موبایل، ۱ ردیف روی دسکتاپ) */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5 bg-gray-100 p-1.5 rounded-2xl">
               <button
                 onClick={() => setCategoryFilter('all')}
-                className={`px-3 py-1.5 rounded-xl transition ${categoryFilter === 'all' ? 'bg-gray-800 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  categoryFilter === 'all' ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
               >
-                همه
+                همه دسته‌ها
               </button>
               <button
                 onClick={() => setCategoryFilter('pest_control')}
-                className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1 ${categoryFilter === 'pest_control' ? 'bg-gray-800 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  categoryFilter === 'pest_control' ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
               >
-                <ShieldAlert className="w-3.5 h-3.5" /> آفات و بیماری‌ها
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>آفات و بیماری‌ها</span>
               </button>
               <button
                 onClick={() => setCategoryFilter('nutrition')}
-                className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1 ${categoryFilter === 'nutrition' ? 'bg-gray-800 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  categoryFilter === 'nutrition' ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
               >
-                <Sprout className="w-3.5 h-3.5" /> تغذیه و کوددهی
+                <Sprout className="w-3.5 h-3.5 shrink-0" />
+                <span>تغذیه و کوددهی</span>
               </button>
               <button
                 onClick={() => setCategoryFilter('agronomy')}
-                className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1 ${categoryFilter === 'agronomy' ? 'bg-gray-800 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  categoryFilter === 'agronomy' ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
               >
-                <Activity className="w-3.5 h-3.5" /> عملیات زراعی
+                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <span>عملیات زراعی</span>
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-48">
-                <Search className="w-4 h-4 text-gray-400 absolute right-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="جستجو در دستورالعمل‌ها..."
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-9 pl-3 py-1.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                />
-              </div>
+            {/* ردیف تب‌های وضعیت با عرض یکسان (۲ ردیف روی موبایل، ۱ ردیف روی دسکتاپ) */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5 bg-gray-100 p-1.5 rounded-2xl">
+              <button
+                onClick={() => setStatusFilter('all')}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  statusFilter === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                همه وضعیت‌ها
+              </button>
+              <button
+                onClick={() => setStatusFilter('open')}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  statusFilter === 'open' ? 'bg-rose-700 text-white shadow-sm' : 'text-rose-700 bg-rose-50/80 hover:bg-rose-100/70'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>در انتظار انجام</span>
+              </button>
+              <button
+                onClick={() => setStatusFilter('pending')}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  statusFilter === 'pending' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-800 bg-amber-50/80 hover:bg-amber-100/70'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>در انتظار تایید</span>
+              </button>
+              <button
+                onClick={() => setStatusFilter('confirmed')}
+                className={`w-full min-h-[38px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  statusFilter === 'confirmed' ? 'bg-emerald-700 text-white shadow-sm' : 'text-emerald-800 bg-emerald-50/80 hover:bg-emerald-100/70'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>تایید شده</span>
+              </button>
+            </div>
 
-              <div className="flex items-center gap-1">
-                <span className="text-gray-400 ml-1">وضعیت:</span>
-                <button
-                  onClick={() => setStatusFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg transition ${statusFilter === 'all' ? 'bg-gray-800 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
-                >
-                  همه
-                </button>
-                <button
-                  onClick={() => setStatusFilter('open')}
-                  className={`px-2.5 py-1 rounded-lg transition ${statusFilter === 'open' ? 'bg-rose-700 text-white' : 'text-rose-700 bg-rose-50 border border-rose-200'}`}
-                >
-                  🔴 در انتظار انجام
-                </button>
-                <button
-                  onClick={() => setStatusFilter('pending')}
-                  className={`px-2.5 py-1 rounded-lg transition ${statusFilter === 'pending' ? 'bg-amber-600 text-white' : 'text-amber-800 bg-amber-50 border border-amber-200'}`}
-                >
-                  ⏳ در انتظار تایید
-                </button>
-                <button
-                  onClick={() => setStatusFilter('confirmed')}
-                  className={`px-2.5 py-1 rounded-lg transition ${statusFilter === 'confirmed' ? 'bg-emerald-700 text-white' : 'text-emerald-800 bg-emerald-50 border border-emerald-200'}`}
-                >
-                  ✅ تایید شده
-                </button>
-              </div>
+            {/* ردیف جداگانه جستجو */}
+            <div className="relative w-full">
+              <Search className="w-4 h-4 text-gray-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="جستجو در عنوان دستورالعمل، شرح کار یا نام باغ..."
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-10 pl-4 py-2.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
             </div>
           </div>
 
@@ -639,17 +591,13 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
                       {!task.farmerDone && (
                         <button
-                          type="button"
-                          disabled={isFarmerExpired || !isSubscriptionActive}
                           onClick={() => {
-                            if (isFarmerExpired || !isSubscriptionActive) return;
                             setFarmerActionTask(task);
                             setFarmerNoteInput('');
                           }}
-                          className="bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-black px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1"
+                          className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black px-3 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1"
                         >
-                          {isFarmerExpired ? <Lock className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
-                          {isFarmerExpired ? 'نیازمند تمدید اشتراک' : 'اعلام انجام کار'}
+                          <Check className="w-3.5 h-3.5" /> اعلام انجام کار
                         </button>
                       )}
 
@@ -687,10 +635,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 <p className="font-bold text-xs">هیچ دستورالعمل یا وظیفه‌ای با فیلترهای انتخابی یافت نشد.</p>
                 {user?.role !== 'farmer' && (
                   <button
-                    onClick={() => {
-                      setForm(createEmptyTaskForm(scopedLands.length === 1 ? scopedLands[0].id : ''));
-                      setShowModal(true);
-                    }}
+                    onClick={() => setShowModal(true)}
                     className="inline-flex items-center gap-1.5 bg-emerald-700 text-white text-xs font-black px-4 py-2 rounded-xl"
                   >
                     <Plus className="w-4 h-4" /> تعریف دستورالعمل جدید
@@ -725,14 +670,43 @@ export const TasksTab: React.FC<TasksTabProps> = ({
           </div>
 
           {/* Filters & Search for Recommendations */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-gray-200/80 text-xs font-black">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-56">
-                <Search className="w-4 h-4 text-gray-400 absolute right-3 top-2.5" />
+          <div className="bg-white p-3.5 md:p-4 rounded-3xl border border-gray-200/80 shadow-sm space-y-3 text-[11px] sm:text-xs font-black">
+            {/* ردیف تب‌های وضعیت توصیه‌ها با عرض یکسان */}
+            <div className="grid grid-cols-3 gap-1.5 bg-gray-100 p-1.5 rounded-2xl w-full">
+              <button
+                onClick={() => setRecStatusFilter('all')}
+                className={`w-full min-h-[40px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  recStatusFilter === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <span>همه ({visitRecommendations.length})</span>
+              </button>
+              <button
+                onClick={() => setRecStatusFilter('pending')}
+                className={`w-full min-h-[40px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  recStatusFilter === 'pending' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-800 bg-amber-50/80 hover:bg-amber-100/70'
+                }`}
+              >
+                <span>در انتظار ({pendingRecommendationsCount})</span>
+              </button>
+              <button
+                onClick={() => setRecStatusFilter('converted')}
+                className={`w-full min-h-[40px] px-2 py-2 rounded-xl transition flex items-center justify-center gap-1 text-center ${
+                  recStatusFilter === 'converted' ? 'bg-emerald-700 text-white shadow-sm' : 'text-emerald-800 bg-emerald-50/80 hover:bg-emerald-100/70'
+                }`}
+              >
+                <span>صادر شده ({visitRecommendations.length - pendingRecommendationsCount})</span>
+              </button>
+            </div>
+
+            {/* ردیف جداگانه جستجو و انتخاب باغ */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full">
+              <div className="relative sm:col-span-2">
+                <Search className="w-4 h-4 text-gray-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="جستجو در توصیه‌ها و آفات..."
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-9 pl-3 py-1.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                  placeholder="جستجو در توصیه‌ها، آفات، نام باغ یا مالک..."
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-10 pl-4 py-2.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                   value={recSearchTerm}
                   onChange={e => setRecSearchTerm(e.target.value)}
                 />
@@ -741,35 +715,13 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               <select
                 value={recLandFilter}
                 onChange={e => setRecLandFilter(e.target.value)}
-                className="p-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none"
+                className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="all">همه باغات پسته</option>
-                {scopedLands.map(l => (
+                {lands.map(l => (
                   <option key={l.id} value={l.id}>{l.name || l.title}</option>
                 ))}
               </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-gray-400 ml-1">وضعیت تایید و تبدیل:</span>
-              <button
-                onClick={() => setRecStatusFilter('all')}
-                className={`px-3 py-1.5 rounded-xl transition ${recStatusFilter === 'all' ? 'bg-gray-800 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
-              >
-                همه ({visitRecommendations.length})
-              </button>
-              <button
-                onClick={() => setRecStatusFilter('pending')}
-                className={`px-3 py-1.5 rounded-xl transition ${recStatusFilter === 'pending' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-800 bg-amber-50 border border-amber-200'}`}
-              >
-                ⏳ در انتظار صدور ({pendingRecommendationsCount})
-              </button>
-              <button
-                onClick={() => setRecStatusFilter('converted')}
-                className={`px-3 py-1.5 rounded-xl transition ${recStatusFilter === 'converted' ? 'bg-emerald-700 text-white shadow-sm' : 'text-emerald-800 bg-emerald-50 border border-emerald-200'}`}
-              >
-                ✅ صادر شده به دستورالعمل ({visitRecommendations.length - pendingRecommendationsCount})
-              </button>
             </div>
           </div>
 
@@ -1046,21 +998,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">باغ پسته هدف *</label>
                 <select
-                  required
                   className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                  value={form.landId || ''}
+                  value={form.landId}
                   onChange={e => setForm({ ...form, landId: e.target.value })}
                 >
-                  <option value="">انتخاب قطعه باغ...</option>
-                  {scopedLands.map(l => (
-                    <option key={l.id} value={l.id}>{l.name || l.title} (مالک: {getOwnerByLand(l.id)})</option>
+                  {lands.map(l => (
+                    <option key={l.id} value={l.id}>{l.name || l.title}</option>
                   ))}
                 </select>
-                {scopedLands.length === 0 && (
-                  <p className="text-[11px] text-amber-700 font-bold mt-1">
-                    هیچ باغی برای این مالک ثبت نشده است.
-                  </p>
-                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1079,11 +1024,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
                 <div>
                   {(() => {
-                    const selLand = scopedLands.find(l => l.id === form.landId);
+                    const selLand = lands.find(l => l.id === form.landId);
                     return (
                       <JalaliDatePicker
                         label="مهلت انجام (تاریخ سررسید)"
-                        placeholder="انتخاب تاریخ..."
+                        placeholder="۱۴۰۴/۰۲/۲۰"
                         value={form.dueDate || ''}
                         latitude={Number(selLand?.latitude) || 30.4067}
                         longitude={Number(selLand?.longitude) || 55.9939}

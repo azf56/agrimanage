@@ -168,7 +168,7 @@ export function calculateSprayingCondition(
 }
 
 /**
- * Generates realistic 14-day regional agro-climatic forecast fallback when API is offline or returns 503
+ * Generates realistic 16-day regional agro-climatic forecast fallback when API is offline or returns 503
  */
 function buildRegionalFallbackWeather(
   latitude: number,
@@ -190,7 +190,7 @@ function buildRegionalFallbackWeather(
 
   const dailyForecasts: DailyWeatherForecast[] = [];
 
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 16; i++) {
     const d = new Date(now);
     d.setDate(now.getDate() + i);
     const gy = d.getFullYear();
@@ -277,10 +277,10 @@ export async function fetchAgriWeather(
     return { ...cached.data, locationName };
   }
 
-  const storageKey = `agri_weather_cache_${cacheKey}`;
+  const storageKey = `agri_weather_cache_v16_${cacheKey}`;
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,et0_fao_evapotranspiration&timezone=auto&forecast_days=14`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,et0_fao_evapotranspiration&timezone=auto&forecast_days=16`;
 
     let response: Response | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {

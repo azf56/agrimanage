@@ -99,160 +99,161 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* 2. Structured KPI Metrics with Clear Hierarchy */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      {/* 2. Structured KPI Metrics: Previous Alert Card + Colorful Square Info Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         
-        {/* Prominent Critical Alert Card (Highlighted Status) */}
+        {/* Prominent Critical Alert Card (Previous Amber Style) */}
         <div 
           onClick={() => onNavigate('visits')}
-          className="lg:col-span-1 bg-amber-50/70 border border-amber-200 hover:border-amber-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
+          className="col-span-2 lg:col-span-1 lg:aspect-square bg-amber-50/70 border border-amber-200 hover:border-amber-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
         >
-          <div className="flex justify-between items-start">
-            <div className="p-2 bg-amber-100/80 text-amber-800 rounded-xl group-hover:scale-105 transition">
+          <div className="flex justify-between items-start gap-2">
+            <div className="p-2 bg-amber-100/80 text-amber-800 rounded-xl group-hover:scale-105 transition shrink-0">
               <ShieldAlert className="w-5 h-5 text-amber-700" />
             </div>
-            <span className="text-[11px] font-bold text-amber-800 bg-amber-200/50 px-2 py-0.5 rounded">
+            <span className="text-[11px] font-bold text-amber-800 bg-amber-200/50 px-2 py-0.5 rounded whitespace-nowrap">
               اولویت پیگیری
             </span>
           </div>
 
           <div className="my-2">
-            <div className="text-2xl font-black text-amber-950 font-mono">
+            <div className="text-2xl font-black text-amber-950 font-mono tabular-nums">
               {toPersianNumbers(criticalVisits.length + pendingTasks.length)}
             </div>
-            <div className="text-xs font-black text-amber-900 mt-0.5">
+            <div className="text-xs font-black text-amber-900 mt-0.5 leading-snug">
               هشدارهای گیاه‌پزشکی و اقدامات
             </div>
           </div>
 
           <div className="text-[11px] text-amber-800 font-medium flex items-center justify-between border-t border-amber-200/60 pt-2">
-            <span>{toPersianNumbers(criticalVisits.length)} کانون پسیل شدید</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-amber-700" />
+            <span className="truncate">{toPersianNumbers(criticalVisits.length)} کانون پسیل شدید</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-amber-700 shrink-0" />
           </div>
         </div>
 
-        {/* Standard Metric 1: Total Pistachio Orchard Area */}
+        {/* Colorful Square Card 1: Lands & Orchards */}
         <div 
           onClick={() => onNavigate('arazi')}
-          className="bg-white border border-gray-200/80 hover:border-emerald-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
+          className="aspect-square bg-gradient-to-br from-emerald-600 to-emerald-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
         >
-          <div className="flex justify-between items-start">
-            <div className="p-2 bg-emerald-50 text-emerald-800 rounded-xl group-hover:scale-105 transition">
+          <div className="flex justify-between items-start gap-2">
+            <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
               <Trees className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-gray-400">سطح کل</span>
+            <span className="text-[11px] font-bold text-emerald-100 whitespace-nowrap">زمین‌ها و باغات</span>
           </div>
 
-          <div className="my-2">
-            <div className="text-2xl font-black text-gray-800 font-mono">
-              {toPersianNumbers(totalHectares.toLocaleString('fa-IR'))}
-              <span className="text-xs font-normal text-gray-500 mr-1">هکتار</span>
+          <div className="my-1">
+            <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
+              {toPersianNumbers(lands.length)}
+              <span className="text-xs font-bold text-emerald-100 mr-1">باغ</span>
             </div>
-            <div className="text-xs font-bold text-gray-700 mt-0.5">
+            <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
               باغات پسته تحت پایش
             </div>
           </div>
 
-          <div className="text-[11px] text-gray-500 font-medium flex items-center justify-between border-t border-gray-100 pt-2">
-            <span>{toPersianNumbers(lands.length)} قطعه باغ ثبت شده</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-emerald-700" />
+          <div className="text-[11px] text-emerald-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+            <span className="truncate tabular-nums">
+              {toPersianNumbers(totalHectares.toLocaleString('fa-IR'))} هکتار کل
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
           </div>
         </div>
 
-        {/* Standard Metric 2: Owners & Farmers */}
+        {/* Colorful Square Card 2: Owners & Growers */}
         <div 
           onClick={() => onNavigate('owners')}
-          className="bg-white border border-gray-200/80 hover:border-emerald-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
+          className="aspect-square bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
         >
-          <div className="flex justify-between items-start">
-            <div className="p-2 bg-gray-50 text-gray-700 rounded-xl group-hover:scale-105 transition">
+          <div className="flex justify-between items-start gap-2">
+            <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
               <Users className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-gray-400">بهره‌برداران</span>
+            <span className="text-[11px] font-bold text-blue-100 whitespace-nowrap">باغداران</span>
           </div>
 
-          <div className="my-2">
-            <div className="text-2xl font-black text-gray-800 font-mono">
+          <div className="my-1">
+            <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
               {toPersianNumbers(owners.length)}
-              <span className="text-xs font-normal text-gray-500 mr-1">نفر</span>
+              <span className="text-xs font-bold text-blue-100 mr-1">نفر</span>
             </div>
-            <div className="text-xs font-bold text-gray-700 mt-0.5">
+            <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
               مالکان و باغداران
             </div>
           </div>
 
-          <div className="text-[11px] text-gray-500 font-medium flex items-center justify-between border-t border-gray-100 pt-2">
-            <span>اطلاعات تماس و مالکیت</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-emerald-700" />
+          <div className="text-[11px] text-blue-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+            <span className="truncate">اطلاعات تماس و مالکیت</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
           </div>
         </div>
 
-        {/* Standard Metric 3: Expert Scouting Visits */}
+        {/* Colorful Square Card 3: Expert Scouting Visits */}
         <div 
           onClick={() => onNavigate('visits')}
-          className="bg-white border border-gray-200/80 hover:border-emerald-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
+          className="aspect-square bg-gradient-to-br from-violet-600 to-purple-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
         >
-          <div className="flex justify-between items-start">
-            <div className="p-2 bg-gray-50 text-gray-700 rounded-xl group-hover:scale-105 transition">
-              <ClipboardCheck className="w-5 h-5 text-gray-700" />
+          <div className="flex justify-between items-start gap-2">
+            <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
+              <ClipboardCheck className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-gray-400">پایش میدانی</span>
+            <span className="text-[11px] font-bold text-violet-100 whitespace-nowrap">پایش میدانی</span>
           </div>
 
-          <div className="my-2">
-            <div className="text-2xl font-black text-gray-800 font-mono">
+          <div className="my-1">
+            <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
               {toPersianNumbers(visits.length)}
-              <span className="text-xs font-normal text-gray-500 mr-1">گزارش</span>
+              <span className="text-xs font-bold text-violet-100 mr-1">گزارش</span>
             </div>
-            <div className="text-xs font-bold text-gray-700 mt-0.5">
+            <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
               بازدیدهای کارشناسی
             </div>
           </div>
 
-          <div className="text-[11px] text-gray-500 font-medium flex items-center justify-between border-t border-gray-100 pt-2">
-            <span>{toPersianNumbers(approvedVisits.length)} تایید شده</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-emerald-700" />
+          <div className="text-[11px] text-violet-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+            <span className="truncate tabular-nums">{toPersianNumbers(approvedVisits.length)} تایید شده</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
           </div>
         </div>
 
-        {/* Standard Metric 4: Water Wells & Sources */}
+        {/* Colorful Square Card 4: Water Wells & Sources */}
         <div 
           onClick={() => onNavigate('arazi')}
-          className="bg-white border border-gray-200/80 hover:border-emerald-300 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between group"
+          className="aspect-square bg-gradient-to-br from-teal-600 to-cyan-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
         >
-          <div className="flex justify-between items-start">
-            <div className="p-2 bg-gray-50 text-gray-700 rounded-xl group-hover:scale-105 transition">
-              <Droplets className="w-5 h-5 text-gray-700" />
+          <div className="flex justify-between items-start gap-2">
+            <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
+              <Droplets className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-gray-400">منابع آب</span>
+            <span className="text-[11px] font-bold text-teal-100 whitespace-nowrap">منابع آب</span>
           </div>
 
-          <div className="my-2">
-            <div className="text-2xl font-black text-gray-800 font-mono">
+          <div className="my-1">
+            <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
               {toPersianNumbers(waterSources.length)}
-              <span className="text-xs font-normal text-gray-500 mr-1">چاه / منبع</span>
+              <span className="text-xs font-bold text-teal-100 mr-1">منبع</span>
             </div>
-            <div className="text-xs font-bold text-gray-700 mt-0.5">
+            <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
               منابع آبیاری باغات
             </div>
           </div>
 
-          <div className="text-[11px] text-gray-500 font-medium flex items-center justify-between border-t border-gray-100 pt-2">
-            <span>پایش EC و دبی آب</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-emerald-700" />
+          <div className="text-[11px] text-teal-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+            <span className="truncate">پایش EC و دبی آب</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
           </div>
         </div>
 
       </div>
 
-      {/* 3. Real Shamsi Calendar & Live Weather Station Component */}
+      {/* 3. Compact 16-Day Weather Forecast Card Only (Full calendar & telemetry remain in Weather tab) */}
       <JalaliWeatherCalendar 
         lands={lands} 
         visits={visits} 
         tasks={tasks}
-        onSelectDate={(date) => {
-          // Handled inside component
-        }}
+        mode="forecastOnly"
+        onOpenFullWeather={() => onNavigate('calendar')}
       />
 
       {/* 4. Active Care Programs & Pest Surveillance Grid */}

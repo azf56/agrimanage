@@ -8,3 +8,73 @@
 body, button, input, select, textarea, option, table, th, td {
   font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
 }
+
+/* استایل اختصاصی چاپ پرونده و شناسنامه باغ (فرمت رسمی A4) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm 12mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.dossier-print-active #app-shell-root {
+    display: none !important;
+  }
+
+  body.dossier-print-active #land-dossier-print-area {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.dossier-inline-print-active aside,
+  body.dossier-inline-print-active #app-shell-root > div > header,
+  body.dossier-inline-print-active #app-shell-root > div > footer,
+  body.dossier-inline-print-active #mobile-bottom-nav {
+    display: none !important;
+  }
+
+  body.dossier-inline-print-active #app-shell-root,
+  body.dossier-inline-print-active #app-main-wrapper,
+  body.dossier-inline-print-active #app-main-content {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  body.dossier-inline-print-active #land-dossier-print-area {
+    position: static !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+}

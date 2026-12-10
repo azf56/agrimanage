@@ -27,9 +27,7 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
-  Globe,
-  Crown,
-  ShieldAlert
+  Globe
 } from 'lucide-react';
 
 
@@ -42,10 +40,7 @@ import {
   LabAnalysis, 
   Task, 
   Message,
-  LookupItem,
-  hasActiveSubscription,
-  getEffectiveSubscriptionStatus,
-  SUBSCRIPTION_PLANS
+  LookupItem
 } from './types';
 import { defaultLookupItems } from './defaultLookups';
 
@@ -59,16 +54,13 @@ import ChatTab from './components/ChatTab';
 import UsersTab from './components/UsersTab';
 import LookupsTab from './components/LookupsTab';
 import JalaliWeatherCalendar from './components/JalaliWeatherCalendar';
-import FarmerDossierTab from './components/FarmerDossierTab';
 import Sidebar, { ActiveTab } from './components/Sidebar';
 import Login from './components/Login';
 import MobileNavigation from './components/MobileNavigation';
 import CpanelDbModal from './components/CpanelDbModal';
 import { StoreIntegrationHubModal } from './components/StoreIntegrationHubModal';
-import SubscriptionRenewal, {
-  SubscriptionRenewalPayload,
-  formatSubscriptionDateJalali
-} from './components/SubscriptionRenewal';
+import LandDossierModal from './components/LandDossierModal';
+import DossierTab from './components/DossierTab';
 import { getTodayJalali, toPersianNumbers } from './jalaliDate';
 import { 
   getLocalCachedData, 
@@ -83,7 +75,6 @@ import {
 export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [araziSubTab, setAraziSubTab] = useState<'lands' | 'owners' | 'water'>('lands');
   const [isSidebarOpenMobile, setIsSidebarOpenMobile] = useState(false);
@@ -91,16 +82,9 @@ export const App: React.FC = () => {
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
   const [showCpanelModal, setShowCpanelModal] = useState(false);
   const [showStoreHubModal, setShowStoreHubModal] = useState(false);
-  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
+  const [dossierLandId, setDossierLandId] = useState<string | null>(null);
+  const [landToEditFromDossier, setLandToEditFromDossier] = useState<Land | null>(null);
   const [newPassword, setNewPassword] = useState('');
-  const [quickCreateRequest, setQuickCreateRequest] = useState<{
-    target: 'arazi' | 'visits' | 'analyses' | 'tasks';
-    ownerId?: string;
-    landId?: string;
-    nonce: number;
-  } | null>(null);
-  const [dossierOwnerFilter, setDossierOwnerFilter] = useState<string | null>(null);
-  const [dossierSelectedOwnerId, setDossierSelectedOwnerId] = useState<string>('');
 
   // Offline Engine & Network Sync States
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -215,27 +199,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Keep currentUser synchronized when users list refreshes (e.g. after server sync or admin subscription changes)
-  useEffect(() => {
-    if (!currentUser || !users.length) return;
-    const matched = users.find(u => u.id === currentUser.id);
-    if (!matched) return;
-
-    const changed =
-      matched.subscriptionStatus !== currentUser.subscriptionStatus ||
-      matched.subscriptionPlan !== currentUser.subscriptionPlan ||
-      matched.subscriptionStartsAt !== currentUser.subscriptionStartsAt ||
-      matched.subscriptionEndsAt !== currentUser.subscriptionEndsAt ||
-      matched.role !== currentUser.role ||
-      matched.name !== currentUser.name;
-
-    if (changed) {
-      const syncedUser: User = { ...currentUser, ...matched };
-      setCurrentUser(syncedUser);
-      localStorage.setItem('pistachio_user', JSON.stringify(syncedUser));
-    }
-  }, [users, currentUser]);
-
   // Sync helpers with Outbox queuing for offline resilience
   const syncData = async (table: string, data: any) => {
     // Save to local cache first
@@ -243,17 +206,9 @@ export const App: React.FC = () => {
 
     if (isOnline) {
       try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest'
-        };
-        if (authToken) {
-          headers.Authorization = `Bearer ${authToken}`;
-        }
         await fetch(`${API_URL}/sync/${table}`, {
           method: 'POST',
-          credentials: 'include',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(data)
         });
       } catch (e) {
@@ -339,11 +294,9 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleLogin = (u: User, token?: string) => {
+  const handleLogin = (u: User) => {
     setCurrentUser(u);
-    setAuthToken(token || null);
     setIsAuthenticated(true);
-    setActiveTab('home');
     localStorage.setItem('pistachio_user', JSON.stringify(u));
     if (u.isFirstLogin) {
       setShowPasswordChangeModal(true);
@@ -354,86 +307,7 @@ export const App: React.FC = () => {
     localStorage.removeItem('pistachio_user');
     setIsAuthenticated(false);
     setCurrentUser(null);
-    setAuthToken(null);
-    setShowSubscriptionModal(false);
     setActiveTab('home');
-    fetch(`${API_URL}/auth/logout`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    }).catch(() => {});
-  };
-
-  const handleRenewSubscription = async (payload: SubscriptionRenewalPayload) => {
-    if (!currentUser) {
-      throw new Error('کاربر احراز هویت نشده است.');
-    }
-
-    let updatedUser: User | null = null;
-
-    if (isOnline) {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest'
-      };
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
-      }
-
-      try {
-        const res = await fetch(`${API_URL}/subscription/renew`, {
-          method: 'POST',
-          credentials: 'include',
-          headers,
-          body: JSON.stringify({ planId: payload.planId })
-        });
-        const data = await res.json().catch(() => ({}));
-
-        if (res.ok && data?.user) {
-          updatedUser = data.user as User;
-        } else if (res.status === 401 || res.status === 403) {
-          throw new Error(data?.error || 'نشست کاربری معتبر نیست. لطفاً یک‌بار خارج شده و مجدداً وارد شوید.');
-        } else if (!res.ok) {
-          throw new Error(data?.error || 'خطا در تمدید اشتراک.');
-        }
-      } catch (err: any) {
-        if (err instanceof TypeError) {
-          // Network unreachable fallback when browser thinks online
-          updatedUser = null;
-        } else {
-          throw err;
-        }
-      }
-    }
-
-    if (!updatedUser) {
-      const matchedPlan = SUBSCRIPTION_PLANS.find(p => p.id === payload.planId);
-      const durationDays = matchedPlan?.durationDays || payload.durationDays || 30;
-      const now = new Date();
-      const existingEnd = currentUser.subscriptionEndsAt ? new Date(currentUser.subscriptionEndsAt) : null;
-      const baseDate = existingEnd && !Number.isNaN(existingEnd.getTime()) && existingEnd.getTime() > now.getTime()
-        ? existingEnd
-        : now;
-      const startsAt = now.toISOString();
-      const endsAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
-
-      updatedUser = {
-        ...currentUser,
-        subscriptionStatus: payload.status || 'active',
-        subscriptionPlan: payload.planId,
-        subscriptionStartsAt: startsAt,
-        subscriptionEndsAt: endsAt
-      };
-    }
-
-    setCurrentUser(updatedUser);
-    localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
-    setUsers(prev => {
-      const next = prev.map(u => (u.id === updatedUser!.id ? { ...u, ...updatedUser! } : u));
-      saveLocalCachedData({ users: next });
-      return next;
-    });
-    setShowSubscriptionModal(false);
   };
 
   const handleChangePassword = (e: React.FormEvent) => {
@@ -446,10 +320,9 @@ export const App: React.FC = () => {
     if (currentUser) {
       const updatedUser = { ...currentUser, password: newPassword, isFirstLogin: false };
       setCurrentUser(updatedUser);
-      const updatedUsersList = users.map(u => u.id === currentUser.id ? updatedUser : u);
-      setUsers(updatedUsersList);
+      setUsers(prev => prev.map(u => u.id === currentUser.id ? updatedUser : u));
       localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
-      syncData('users', updatedUsersList);
+      syncData('users', users.map(u => u.id === currentUser.id ? updatedUser : u));
     }
     setShowPasswordChangeModal(false);
     setNewPassword('');
@@ -470,32 +343,8 @@ export const App: React.FC = () => {
     );
   }
 
-  // Subscription access control checks
-  const userHasActiveSubscription = hasActiveSubscription(currentUser);
-  const effectiveSubscriptionStatus = getEffectiveSubscriptionStatus(currentUser);
-  const isStaffBlockedBySubscription =
-    Boolean(currentUser) &&
-    (currentUser?.role === 'admin' || currentUser?.role === 'expert' || currentUser?.role === 'operator') &&
-    !userHasActiveSubscription;
-
-  if (isStaffBlockedBySubscription && currentUser) {
-    return (
-      <SubscriptionRenewal
-        user={currentUser}
-        mode="fullscreen"
-        onRenew={handleRenewSubscription}
-        onLogout={handleLogout}
-      />
-    );
-  }
-
   // Scope data for Farmer role so farmers only see their own lands, visits, analyses, tasks & water sources
   const isFarmer = currentUser?.role === 'farmer';
-  const isFarmerExpired = isFarmer && !userHasActiveSubscription;
-  const canAccessDossier =
-    currentUser?.role === 'admin' ||
-    currentUser?.role === 'operator' ||
-    currentUser?.role === 'expert';
   const farmerOwnerId = currentUser?.ownerId || currentUser?.farmerId || owners.find(o => o.userId === currentUser?.id || o.mobile === currentUser?.username)?.id;
 
   const visibleOwners = isFarmer
@@ -525,10 +374,6 @@ export const App: React.FC = () => {
     ? tasks.filter(t => visibleLandIds.has(t.landId))
     : tasks;
 
-  const visibleMessages = isFarmer && farmerOwnerId
-    ? messages.filter(m => m.ownerId === farmerOwnerId)
-    : messages;
-
   // Count unconfirmed tasks or alerts for badges
   const pendingTasksCount = isFarmer
     ? visibleTasks.filter(t => !t.farmerDone).length
@@ -537,11 +382,11 @@ export const App: React.FC = () => {
 
   const getTabLabel = (tab: ActiveTab) => {
     switch (tab) {
-      case 'farmer-dossier': return { title: 'پرونده جامع باغدار', category: 'پیشخوان و پایش' };
       case 'home': return { title: 'داشبورد جامع و آمار باغات', category: 'پیشخوان و پایش' };
       case 'calendar': return { title: 'تقویم زراعی و وضعیت زنده هواشناسی', category: 'پیشخوان و پایش' };
       case 'owners': return { title: 'مدیریت مالکان / باغات / منابع آب', category: 'عملیات و باغات' };
       case 'arazi': return { title: 'مدیریت مالکان / باغات / منابع آب', category: 'عملیات و باغات' };
+      case 'dossier': return { title: 'پرونده جامع و شناسنامه باغی', category: 'عملیات و باغات' };
       case 'visits': return { title: 'بازدید و پایش میدانی باغات', category: 'عملیات و باغات' };
       case 'analyses': return { title: 'آزمایشگاه و آنالیز آب، خاک و برگ', category: 'عملیات و باغات' };
       case 'tasks': return { title: 'برنامه‌های مراقبت و دستورالعمل‌های تلفیقی (IPM)', category: 'عملیات و باغات' };
@@ -554,19 +399,22 @@ export const App: React.FC = () => {
   };
 
   const currentTabInfo = getTabLabel(activeTab);
-
-  const handleMenuNavigate = (tab: ActiveTab) => {
-    setDossierOwnerFilter(null);
-    setActiveTab(tab);
-  };
+  const activeDossierLand = dossierLandId ? visibleLands.find(l => l.id === dossierLandId) || null : null;
+  const activeDossierOwner = activeDossierLand
+    ? visibleOwners.find(o => o.id === activeDossierLand.ownerId || o.id === activeDossierLand.farmerId)
+    : undefined;
+  const activeDossierWater = activeDossierLand
+    ? visibleWaterSources.find(w => w.id === activeDossierLand.waterSourceId)
+    : undefined;
 
   return (
-    <div className="min-h-screen bg-[#f4f7f5] text-gray-800 font-sans flex antialiased selection:bg-emerald-200 pb-20 sm:pb-0">
+    <>
+    <div id="app-shell-root" className="min-h-screen bg-[#f4f7f5] text-gray-800 font-sans flex antialiased selection:bg-emerald-200 pb-20 sm:pb-0">
       
       {/* 1. Modern Responsive Sidebar */}
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={handleMenuNavigate}
+        setActiveTab={setActiveTab}
         araziSubTab={araziSubTab}
         setAraziSubTab={setAraziSubTab}
         currentUser={currentUser}
@@ -590,9 +438,12 @@ export const App: React.FC = () => {
       />
 
       {/* 2. Main Application Wrapper (Pushed for Sidebar) */}
-      <div className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${
-        isSidebarCollapsed ? 'lg:mr-20' : 'lg:mr-64'
-      }`}>
+      <div
+        id="app-main-wrapper"
+        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${
+          isSidebarCollapsed ? 'lg:mr-20' : 'lg:mr-64'
+        }`}
+      >
         
         {/* Sticky Topbar */}
         <header className="bg-white border-b border-gray-200/80 sticky top-0 z-30 shadow-sm">
@@ -686,21 +537,6 @@ export const App: React.FC = () => {
 
               {/* Quick Actions */}
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setShowSubscriptionModal(true)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black border transition flex items-center gap-1.5 ${
-                    userHasActiveSubscription
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                      : 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100 animate-pulse'
-                  }`}
-                  title={`وضعیت اشتراک: ${effectiveSubscriptionStatus === 'active' ? 'فعال' : effectiveSubscriptionStatus === 'trial' ? 'آزمایشی' : 'منقضی شده'}`}
-                >
-                  <Crown className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
-                    {userHasActiveSubscription ? 'اشتراک' : 'تمدید اشتراک'}
-                  </span>
-                </button>
-
                 {!isFarmer && (
                   <button
                     onClick={() => setActiveTab('visits')}
@@ -734,113 +570,11 @@ export const App: React.FC = () => {
         </header>
 
         {/* Main Content Area */}
-        <main className="px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full max-w-7xl mx-auto space-y-6">
-
-          {/* Farmer Expired Subscription Banner (Read-Only Mode) */}
-          {isFarmerExpired && (
-            <div className="bg-rose-50 border-2 border-rose-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 bg-rose-100 text-rose-700 rounded-2xl shrink-0">
-                  <ShieldAlert className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-black text-rose-950">
-                    اشتراک شما به پایان رسیده است
-                  </h3>
-                  <p className="text-xs font-bold text-rose-800 leading-relaxed">
-                    دسترسی شما به سوابق، بازدیدها، دستورالعمل‌ها و گفتگوهای قبلی همچنان فعال است، اما امکان ارسال پیام جدید یا ثبت اقدامات تازه غیرفعال شده است.
-                    {currentUser?.subscriptionEndsAt && (
-                      <span className="mr-1 font-mono">
-                        (تاریخ انقضا: {formatSubscriptionDateJalali(currentUser.subscriptionEndsAt)})
-                      </span>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSubscriptionModal(true)}
-                className="bg-rose-600 hover:bg-rose-700 text-white px-5 py-2.5 rounded-2xl text-xs font-black shadow-sm transition flex items-center justify-center gap-2 shrink-0"
-              >
-                <Crown className="w-4 h-4" />
-                تمدید اشتراک
-              </button>
-            </div>
-          )}
+        <main id="app-main-content" className="px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full max-w-7xl mx-auto space-y-6">
           
-          {/* Active Dossier Owner Scope Banner */}
-          {dossierOwnerFilter && activeTab !== 'farmer-dossier' && (() => {
-            const scopedOwner = owners.find(o => o.id === dossierOwnerFilter);
-            if (!scopedOwner) return null;
-            return (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                <div className="font-bold text-emerald-950">
-                  فیلتر پرونده باغدار فعال است: <span className="font-black text-emerald-800">{scopedOwner.name}</span> (فقط باغات، بازدیدها و آزمایشات این مالک نمایش داده و ثبت می‌شوند)
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDossierSelectedOwnerId(scopedOwner.id);
-                      setActiveTab('farmer-dossier');
-                    }}
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-xl font-black transition"
-                  >
-                    بازگشت به پرونده باغدار
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDossierOwnerFilter(null)}
-                    className="bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 px-3 py-1.5 rounded-xl font-bold transition"
-                  >
-                    نمایش کل سامانه
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-
           {/* Tab Content Router */}
           <div className="min-h-[500px]">
-          {activeTab === 'farmer-dossier' && canAccessDossier && (
-            <FarmerDossierTab
-              user={currentUser}
-              owners={owners}
-              lands={lands}
-              waterSources={waterSources}
-              visits={visits}
-              setVisits={handleUpdateVisits}
-              labAnalyses={labAnalyses}
-              tasks={tasks}
-              setTasks={handleUpdateTasks}
-              messages={messages}
-              setMessages={handleUpdateMessages}
-              selectedOwnerId={dossierSelectedOwnerId}
-              onSelectedOwnerChange={(id) => setDossierSelectedOwnerId(id)}
-              onNavigate={(tab, ownerId) => {
-                setDossierOwnerFilter(ownerId || null);
-                setActiveTab(tab);
-              }}
-              onQuickAction={({ target, ownerId, landId }) => {
-                if (target === 'arazi') {
-                  setAraziSubTab('lands');
-                }
-                if (ownerId) {
-                  setDossierSelectedOwnerId(ownerId);
-                }
-                setDossierOwnerFilter(ownerId || null);
-                setActiveTab(target);
-                setQuickCreateRequest({
-                  target,
-                  ownerId,
-                  landId,
-                  nonce: Date.now()
-                });
-              }}
-            />
-          )}
-
-          {(activeTab === 'home' || (activeTab === 'farmer-dossier' && !canAccessDossier)) && (
+          {activeTab === 'home' && (
             <DashboardTab
               owners={visibleOwners}
               lands={visibleLands}
@@ -885,13 +619,30 @@ export const App: React.FC = () => {
                 setAraziSubTab(tab);
                 setActiveTab('arazi');
               }}
-              ownerFilter={dossierOwnerFilter || undefined}
-              externalCreateLandTrigger={
-                quickCreateRequest?.target === 'arazi'
-                  ? { nonce: quickCreateRequest.nonce, ownerId: quickCreateRequest.ownerId }
-                  : null
-              }
-              onExternalCreateHandled={() => setQuickCreateRequest(null)}
+              onOpenDossier={(land) => setDossierLandId(land.id)}
+              externalEditLand={landToEditFromDossier}
+              onClearExternalEditLand={() => setLandToEditFromDossier(null)}
+            />
+          )}
+
+          {activeTab === 'dossier' && (
+            <DossierTab
+              owners={visibleOwners}
+              lands={visibleLands}
+              waterSources={visibleWaterSources}
+              visits={visibleVisits}
+              tasks={visibleTasks}
+              labAnalyses={visibleLabAnalyses}
+              user={currentUser}
+              onEditLand={isFarmer ? undefined : (land) => {
+                setActiveTab('arazi');
+                setAraziSubTab('lands');
+                setLandToEditFromDossier(land);
+              }}
+              onNavigateToArazi={isFarmer ? undefined : () => {
+                setActiveTab('arazi');
+                setAraziSubTab('lands');
+              }}
             />
           )}
 
@@ -906,14 +657,6 @@ export const App: React.FC = () => {
               user={currentUser}
               lookups={lookups}
               onNavigateToTasks={() => setActiveTab('tasks')}
-              ownerFilter={dossierOwnerFilter || undefined}
-              externalCreateTrigger={
-                quickCreateRequest?.target === 'visits'
-                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
-                  : null
-              }
-              onExternalCreateHandled={() => setQuickCreateRequest(null)}
-              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
@@ -925,13 +668,6 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               lookups={lookups}
-              ownerFilter={dossierOwnerFilter || undefined}
-              externalCreateTrigger={
-                quickCreateRequest?.target === 'analyses'
-                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
-                  : null
-              }
-              onExternalCreateHandled={() => setQuickCreateRequest(null)}
             />
           )}
 
@@ -945,45 +681,23 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               onNavigateToVisits={() => setActiveTab('visits')}
-              ownerFilter={dossierOwnerFilter || undefined}
-              externalCreateTrigger={
-                quickCreateRequest?.target === 'tasks'
-                  ? { nonce: quickCreateRequest.nonce, landId: quickCreateRequest.landId }
-                  : null
-              }
-              onExternalCreateHandled={() => setQuickCreateRequest(null)}
-              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
-          {activeTab === 'map' && (() => {
-            const mapLands = dossierOwnerFilter
-              ? visibleLands.filter(l => l.ownerId === dossierOwnerFilter || l.farmerId === dossierOwnerFilter)
-              : visibleLands;
-            const mapLandIds = new Set(mapLands.map(l => l.id));
-            const mapWaterIds = new Set(mapLands.map(l => l.waterSourceId).filter(Boolean));
-            const mapWaterSources = dossierOwnerFilter
-              ? visibleWaterSources.filter(w => mapWaterIds.has(w.id))
-              : visibleWaterSources;
-            const mapLabAnalyses = dossierOwnerFilter
-              ? visibleLabAnalyses.filter(a => mapLandIds.has(a.landId))
-              : visibleLabAnalyses;
-            return (
-              <MapReport
-                lands={mapLands}
-                waterSources={mapWaterSources}
-                labAnalyses={mapLabAnalyses}
-              />
-            );
-          })()}
+          {activeTab === 'map' && (
+            <MapReport
+              lands={visibleLands}
+              waterSources={visibleWaterSources}
+              labAnalyses={visibleLabAnalyses}
+            />
+          )}
 
           {activeTab === 'chat' && (
             <ChatTab
-              messages={visibleMessages}
+              messages={messages}
               setMessages={handleUpdateMessages}
               owners={visibleOwners}
               user={currentUser}
-              onOpenRenewal={() => setShowSubscriptionModal(true)}
             />
           )}
 
@@ -1000,13 +714,6 @@ export const App: React.FC = () => {
               users={users}
               setUsers={handleUpdateUsers}
               currentUser={currentUser}
-              authToken={authToken}
-              onUserUpdated={(updatedUser) => {
-                if (currentUser && updatedUser.id === currentUser.id) {
-                  setCurrentUser(updatedUser);
-                  localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
-                }
-              }}
             />
           )}
         </div>
@@ -1029,8 +736,7 @@ export const App: React.FC = () => {
       {/* Mobile Touch Bottom Navigation */}
       <MobileNavigation
         activeTab={activeTab}
-        setActiveTab={handleMenuNavigate}
-        currentUser={currentUser}
+        setActiveTab={setActiveTab}
         isOnline={isOnline}
         pendingSyncCount={pendingSyncCount}
         onTriggerSync={triggerFullSync}
@@ -1106,16 +812,28 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showSubscriptionModal && currentUser && (
-        <SubscriptionRenewal
-          user={currentUser}
-          mode="modal"
-          onRenew={handleRenewSubscription}
-          onClose={() => setShowSubscriptionModal(false)}
-        />
-      )}
-
     </div>
+
+    {/* شناسنامه و پرونده جامع قابل چاپ باغ (مستقل از پوسته اصلی برای چاپ تمیز A4) */}
+    {activeDossierLand && (
+      <LandDossierModal
+        land={activeDossierLand}
+        owner={activeDossierOwner}
+        waterSource={activeDossierWater}
+        visits={visibleVisits}
+        tasks={visibleTasks}
+        labAnalyses={visibleLabAnalyses}
+        user={currentUser}
+        onClose={() => setDossierLandId(null)}
+        onEditLand={isFarmer ? undefined : (land) => {
+          setDossierLandId(null);
+          setActiveTab('arazi');
+          setAraziSubTab('lands');
+          setLandToEditFromDossier(land);
+        }}
+      />
+    )}
+    </>
   );
 };
 

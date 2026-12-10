@@ -1,8 +1,22 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Owner, Land, WaterSource, User, LookupItem } from '../types';
-import { Trees, Droplets, Users, Plus, Search, Edit2, Trash2, MapPin, Check, X, Phone, UserCheck, Shield, Sparkles, Info, ArrowLeft, ExternalLink } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Owner, Land, WaterSource, User, LookupItem, LandPriorHistory } from '../types';
+import { Trees, Droplets, Users, Plus, Search, Edit2, Trash2, MapPin, Check, X, Phone, UserCheck, Shield, Sparkles, ArrowLeft, ExternalLink, FileText, History, ChevronDown, ChevronUp } from 'lucide-react';
 import OSMMapPicker from './OSMMapPicker';
-import { toPersianNumbers } from '../jalaliDate';
+import { getTodayJalali, toPersianNumbers } from '../jalaliDate';
+
+const CHRONIC_ISSUE_OPTIONS = [
+  'طغیان پسیل پسته',
+  'گموز (پوسیدگی طوقه و ریشه)',
+  'پژمردگی ورتیسیلیومی',
+  'سرشاخه‌خشکیدگی',
+  'سن‌های پسته',
+  'کنه برگ‌خوار / گالی',
+  'آفات چوب‌خوار / کرم خراط',
+  'شوری خاک و آب',
+  'سرمازدگی بهاره',
+  'کمبود کلسیم و روی',
+  'پوکی و زودخندانی'
+];
 
 interface AraziTabProps {
   owners: Owner[];
@@ -15,9 +29,9 @@ interface AraziTabProps {
   lookups?: LookupItem[];
   activeSubTab?: 'lands' | 'owners' | 'water';
   onSubTabChange?: (tab: 'lands' | 'owners' | 'water') => void;
-  ownerFilter?: string;
-  externalCreateLandTrigger?: { nonce: number; ownerId?: string } | null;
-  onExternalCreateHandled?: () => void;
+  onOpenDossier?: (land: Land) => void;
+  externalEditLand?: Land | null;
+  onClearExternalEditLand?: () => void;
 }
 
 export const AraziTab: React.FC<AraziTabProps> = ({
@@ -31,9 +45,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   lookups = [],
   activeSubTab,
   onSubTabChange,
-  ownerFilter,
-  externalCreateLandTrigger,
-  onExternalCreateHandled
+  onOpenDossier,
+  externalEditLand,
+  onClearExternalEditLand
 }) => {
   const isFarmer = user?.role === 'farmer';
   const [subTab, setSubTabState] = useState<'lands' | 'owners' | 'water'>(
@@ -60,6 +74,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   // Modals state
   const [showLandModal, setShowLandModal] = useState(false);
   const [editingLand, setEditingLand] = useState<Land | null>(null);
+  const [showPriorHistorySection, setShowPriorHistorySection] = useState(false);
 
   const [showOwnerModal, setShowOwnerModal] = useState(false);
   const [editingOwner, setEditingOwner] = useState<Owner | null>(null);
@@ -67,76 +82,44 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   const [showWaterModal, setShowWaterModal] = useState(false);
   const [editingWater, setEditingWater] = useState<WaterSource | null>(null);
 
-  const scopedOwners = useMemo(
-    () => (ownerFilter ? owners.filter(o => o.id === ownerFilter) : owners),
-    [owners, ownerFilter]
-  );
-
-  const scopedLands = useMemo(
-    () =>
-      ownerFilter
-        ? lands.filter(l => l.ownerId === ownerFilter || l.farmerId === ownerFilter)
-        : lands,
-    [lands, ownerFilter]
-  );
-
-  const scopedWaterIds = useMemo(
-    () => new Set(scopedLands.map(l => l.waterSourceId).filter(Boolean)),
-    [scopedLands]
-  );
-
-  const scopedWaterSources = useMemo(
-    () =>
-      ownerFilter
-        ? waterSources.filter(w => scopedWaterIds.has(w.id))
-        : waterSources,
-    [waterSources, ownerFilter, scopedWaterIds]
-  );
-
-  const createEmptyLandForm = (defaultOwnerId = ''): Partial<Land> => ({
-    name: '',
-    areaHectares: undefined,
-    area: undefined,
-    ownerId: defaultOwnerId,
-    farmerId: defaultOwnerId || undefined,
-    waterSourceId: '',
-    pistachioRootstock: '',
-    plantingYear: undefined,
-    irrigationSystem: '',
-    irrigationPeriod: '',
-    latitude: undefined,
-    longitude: undefined
-  });
-
-  const createEmptyWaterForm = (): Partial<WaterSource> => ({
-    name: '',
-    wellDepth: undefined,
-    flowRate: '',
-    waterEc: '',
-    waterPh: '',
-    waterSar: '',
-    latitude: undefined,
-    longitude: undefined
-  });
+  const emptyPriorHistory: LandPriorHistory = {
+    lastYearCropStatus: '',
+    averageDryYieldKgPerHa: '',
+    chronicIssues: [],
+    nutritionHistory: '',
+    sprayingHistory: '',
+    agronomyHistory: '',
+    generalNotes: ''
+  };
 
   // Land Form
-  const [landForm, setLandForm] = useState<Partial<Land>>(() =>
-    createEmptyLandForm(ownerFilter || '')
-  );
+  const [landForm, setLandForm] = useState<Partial<Land>>({
+    name: '',
+    areaHectares: 1.0,
+    ownerId: '',
+    waterSourceId: '',
+    pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
+    plantingYear: 1390,
+    irrigationSystem: 'قطره‌ای تحت فشار',
+    irrigationPeriod: '۲۴ روزه',
+    latitude: 35.118,
+    longitude: 57.184,
+    priorHistory: { ...emptyPriorHistory }
+  });
 
+  // باز کردن مستقیم فرم ویرایش باغ و سابقه هنگام درخواست از داخل شناسنامه باغ
   useEffect(() => {
-    if (!externalCreateLandTrigger || isFarmer) return;
-    const validOwnerId =
-      externalCreateLandTrigger.ownerId &&
-      (!ownerFilter || externalCreateLandTrigger.ownerId === ownerFilter)
-        ? externalCreateLandTrigger.ownerId
-        : ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '');
-    setSubTabState('lands');
-    setEditingLand(null);
-    setLandForm(createEmptyLandForm(validOwnerId));
-    setShowLandModal(true);
-    onExternalCreateHandled?.();
-  }, [externalCreateLandTrigger?.nonce]);
+    if (externalEditLand && !isFarmer) {
+      setEditingLand(externalEditLand);
+      setLandForm({
+        ...externalEditLand,
+        priorHistory: { ...emptyPriorHistory, ...(externalEditLand.priorHistory || {}) }
+      });
+      setShowPriorHistorySection(true);
+      setShowLandModal(true);
+      if (onClearExternalEditLand) onClearExternalEditLand();
+    }
+  }, [externalEditLand, isFarmer]);
 
   // Owner Form
   const [ownerForm, setOwnerForm] = useState<Partial<Owner>>({
@@ -147,9 +130,33 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   });
 
   // Water Form
-  const [waterForm, setWaterForm] = useState<Partial<WaterSource>>(() =>
-    createEmptyWaterForm()
-  );
+  const [waterForm, setWaterForm] = useState<Partial<WaterSource>>({
+    name: '',
+    wellDepth: 100,
+    flowRate: '۳۰ لیتر بر ثانیه',
+    waterEc: '۲.۵',
+    waterPh: '۷.۶',
+    waterSar: '۳.۰',
+    latitude: 35.116,
+    longitude: 57.181
+  });
+
+  const updatePriorHistoryField = <K extends keyof LandPriorHistory>(field: K, value: LandPriorHistory[K]) => {
+    setLandForm(prev => ({
+      ...prev,
+      priorHistory: {
+        ...emptyPriorHistory,
+        ...(prev.priorHistory || {}),
+        [field]: value
+      }
+    }));
+  };
+
+  const toggleChronicIssue = (issue: string) => {
+    const current = landForm.priorHistory?.chronicIssues || [];
+    const next = current.includes(issue) ? current.filter(i => i !== issue) : [...current, issue];
+    updatePriorHistoryField('chronicIssues', next);
+  };
 
   // Handle Land Submit
   const handleSaveLand = (e: React.FormEvent) => {
@@ -159,17 +166,40 @@ export const AraziTab: React.FC<AraziTabProps> = ({
       return;
     }
 
+    const ph = landForm.priorHistory;
+    const hasAnyPrior = Boolean(
+      ph &&
+        (ph.lastYearCropStatus ||
+          ph.averageDryYieldKgPerHa?.trim() ||
+          (ph.chronicIssues && ph.chronicIssues.length > 0) ||
+          ph.nutritionHistory?.trim() ||
+          ph.sprayingHistory?.trim() ||
+          ph.agronomyHistory?.trim() ||
+          ph.generalNotes?.trim())
+    );
+
+    const preparedLand: Partial<Land> = {
+      ...landForm,
+      priorHistory: hasAnyPrior
+        ? {
+            ...ph,
+            recordedAt: ph?.recordedAt || getTodayJalali().formatted
+          }
+        : undefined
+    };
+
     if (editingLand) {
-      setLands(prev => prev.map(l => l.id === editingLand.id ? { ...l, ...landForm as Land } : l));
+      setLands(prev => prev.map(l => l.id === editingLand.id ? { ...l, ...preparedLand as Land } : l));
     } else {
       const newLand: Land = {
         id: Math.random().toString(36).substr(2, 9),
-        ...(landForm as Land)
+        ...(preparedLand as Land)
       };
       setLands(prev => [...prev, newLand]);
     }
     setShowLandModal(false);
     setEditingLand(null);
+    setShowPriorHistorySection(false);
   };
 
   // Handle Owner Submit
@@ -221,100 +251,68 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   const getOwnerName = (id: string) => owners.find(o => o.id === id)?.name || 'نامشخص';
   const getWaterName = (id?: string) => waterSources.find(w => w.id === id)?.name || 'تعریف نشده';
 
-  const filteredLands = scopedLands.filter(l => (l.name || l.title || '').toLowerCase().includes(searchTerm.toLowerCase()) || getOwnerName(l.ownerId).toLowerCase().includes(searchTerm.toLowerCase()));
-  const filteredOwners = scopedOwners.filter(o => o.name.toLowerCase().includes(searchTerm.toLowerCase()) || o.mobile.includes(searchTerm) || o.nationalId.includes(searchTerm));
-  const filteredWater = scopedWaterSources.filter(w => w.name.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredLands = lands.filter(l => (l.name || l.title || '').toLowerCase().includes(searchTerm.toLowerCase()) || getOwnerName(l.ownerId).toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredOwners = owners.filter(o => o.name.toLowerCase().includes(searchTerm.toLowerCase()) || o.mobile.includes(searchTerm) || o.nationalId.includes(searchTerm));
+  const filteredWater = waterSources.filter(w => w.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
   return (
     <div className="space-y-6">
-      {/* Informational Guidance Banner */}
-      <div className="bg-white border border-gray-200/80 p-4 md:p-5 rounded-3xl shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="p-2.5 bg-gray-100 text-gray-700 rounded-2xl shrink-0">
-            <Info className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-xs md:text-sm font-black text-gray-900 flex items-center gap-1.5">
-              {isFarmer ? 'فهرست باغات پسته و منابع آب اختصاصی شما' : 'مدیریت زنجیره اراضی: مالکان، باغات و منابع آب'}
-            </h4>
-            <p className="text-[11px] md:text-xs text-gray-600 font-bold mt-0.5">
-              {isFarmer
-                ? 'در این بخش می‌توانید مشخصات قطعات باغ پسته و منابع آب ثبت‌شده به نام خود را مشاهده نمایید.'
-                : <>برای شروع، ابتدا در تب <strong className="text-blue-700">«مالکان و باغداران»</strong> مشخصات مالک را تعریف کنید؛ سپس در تب <strong className="text-emerald-700">«باغات پسته»</strong> قطعه باغ را ثبت و به مالک متصل نمایید.</>}
-            </p>
-          </div>
-        </div>
-
-        {!isFarmer && (
-          <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-            {!ownerFilter && (
-              <button
-                onClick={() => {
-                  setEditingOwner(null);
-                  setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
-                  setShowOwnerModal(true);
-                }}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition"
-              >
-                <Plus className="w-4 h-4" /> ثبت مالک جدید
-              </button>
-            )}
-            <button
-              onClick={() => {
-                setEditingLand(null);
-                setLandForm(
-                  createEmptyLandForm(
-                    ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '')
-                  )
-                );
-                setShowLandModal(true);
-              }}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition"
-            >
-              <Plus className="w-4 h-4" /> ثبت باغ جدید
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Subtabs header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-4 rounded-3xl border border-gray-100 shadow-sm">
-        <div className="flex bg-gray-100 p-1 rounded-2xl w-full md:w-auto overflow-x-auto scrollbar-none">
+      {/* Subtabs & Search header */}
+      <div className="bg-white p-3.5 md:p-4 rounded-3xl border border-gray-100 shadow-sm space-y-3">
+        {/* ردیف تب‌ها با عرض یکسان */}
+        <div
+          className={`grid gap-1.5 bg-gray-100 p-1.5 rounded-2xl w-full ${
+            isFarmer ? 'grid-cols-2' : 'grid-cols-3'
+          }`}
+        >
           {!isFarmer && (
             <button
               onClick={() => setSubTab('owners')}
-              className={`flex-1 md:flex-none px-5 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 whitespace-nowrap ${
-                subTab === 'owners' ? 'bg-blue-600 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
+              className={`w-full min-h-[44px] px-2 sm:px-4 py-2 rounded-xl font-black text-[11px] sm:text-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight ${
+                subTab === 'owners' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              <Users className="w-4 h-4" /> ۱. مالکان و باغداران ({scopedOwners.length})
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">مالکان ({owners.length})</span>
+              <span className="hidden sm:inline">۱. مالکان و باغداران ({owners.length})</span>
             </button>
           )}
           <button
             onClick={() => setSubTab('lands')}
-            className={`flex-1 md:flex-none px-5 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 whitespace-nowrap ${
-              subTab === 'lands' ? 'bg-emerald-700 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
+            className={`w-full min-h-[44px] px-2 sm:px-4 py-2 rounded-xl font-black text-[11px] sm:text-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight ${
+              subTab === 'lands' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <Trees className="w-4 h-4" /> {isFarmer ? `باغات پسته من (${scopedLands.length})` : `۲. باغات پسته (${scopedLands.length})`}
+            <Trees className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">{isFarmer ? `باغات من (${lands.length})` : `باغات (${lands.length})`}</span>
+            <span className="hidden sm:inline">{isFarmer ? `باغات پسته من (${lands.length})` : `۲. باغات پسته (${lands.length})`}</span>
           </button>
           <button
             onClick={() => setSubTab('water')}
-            className={`flex-1 md:flex-none px-5 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 whitespace-nowrap ${
-              subTab === 'water' ? 'bg-teal-700 text-white shadow-md' : 'text-gray-600 hover:text-gray-900'
+            className={`w-full min-h-[44px] px-2 sm:px-4 py-2 rounded-xl font-black text-[11px] sm:text-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight ${
+              subTab === 'water' ? 'bg-teal-700 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <Droplets className="w-4 h-4" /> {isFarmer ? `منابع آب (${scopedWaterSources.length})` : `۳. منابع آب و چاه‌ها (${scopedWaterSources.length})`}
+            <Droplets className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">منابع آب ({waterSources.length})</span>
+            <span className="hidden sm:inline">{isFarmer ? `منابع آب (${waterSources.length})` : `۳. منابع آب و چاه‌ها (${waterSources.length})`}</span>
           </button>
         </div>
 
-        <div className="flex gap-2 w-full md:w-auto">
-          <div className="relative flex-1 md:w-64">
-            <Search className="w-4 h-4 text-gray-400 absolute right-3 top-3" />
+        {/* ردیف جداگانه جستجو و دکمه افزودن */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-gray-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder={subTab === 'owners' ? 'جستجوی نام مالک، کد ملی، شماره تماس...' : 'جستجو در این بخش...'}
-              className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-9 pl-4 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+              placeholder={
+                subTab === 'owners'
+                  ? 'جستجوی نام مالک، کد ملی، شماره تماس...'
+                  : subTab === 'lands'
+                    ? 'جستجوی نام باغ یا مالک...'
+                    : 'جستجوی نام چاه یا منبع آب...'
+              }
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-10 pl-4 py-2.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
             />
@@ -324,27 +322,31 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             <button
               onClick={() => {
                 setEditingLand(null);
-                setLandForm(
-                  createEmptyLandForm(
-                    ownerFilter || (scopedOwners.length === 1 ? scopedOwners[0].id : '')
-                  )
-                );
+                setLandForm({
+                  name: '', areaHectares: 1.0, ownerId: owners[0]?.id || '',
+                  waterSourceId: waterSources[0]?.id || '',
+                  pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
+                  plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
+                  irrigationPeriod: '۲۴ روزه', latitude: 35.118, longitude: 57.184,
+                  priorHistory: { ...emptyPriorHistory }
+                });
+                setShowPriorHistorySection(false);
                 setShowLandModal(true);
               }}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
+              className="w-full sm:w-auto justify-center bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
             >
-              <Plus className="w-4 h-4" /> افزودن باغ
+              <Plus className="w-4 h-4" /> افزودن باغ جدید
             </button>
           )}
 
-          {!isFarmer && !ownerFilter && subTab === 'owners' && (
+          {!isFarmer && subTab === 'owners' && (
             <button
               onClick={() => {
                 setEditingOwner(null);
                 setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
                 setShowOwnerModal(true);
               }}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
+              className="w-full sm:w-auto justify-center bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
             >
               <Plus className="w-4 h-4" /> ثبت باغدار / مالک جدید
             </button>
@@ -354,10 +356,10 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             <button
               onClick={() => {
                 setEditingWater(null);
-                setWaterForm(createEmptyWaterForm());
+                setWaterForm({ name: '', wellDepth: 100, flowRate: '۳۰ لیتر بر ثانیه', waterEc: '۲.۵', waterPh: '۷.۶', waterSar: '۳.۰', latitude: 35.116, longitude: 57.181 });
                 setShowWaterModal(true);
               }}
-              className="bg-teal-700 hover:bg-teal-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
+              className="w-full sm:w-auto justify-center bg-teal-700 hover:bg-teal-800 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
             >
               <Plus className="w-4 h-4" /> افزودن چاه موتور
             </button>
@@ -380,7 +382,11 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                       <button 
                         onClick={() => {
                           setEditingLand(land);
-                          setLandForm(land);
+                          setLandForm({
+                            ...land,
+                            priorHistory: { ...emptyPriorHistory, ...(land.priorHistory || {}) }
+                          });
+                          setShowPriorHistorySection(Boolean(land.priorHistory));
                           setShowLandModal(true);
                         }}
                         className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition"
@@ -426,14 +432,33 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 </div>
               </div>
 
-              {land.latitude && land.longitude && (
-                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-600" /> {Number(land.latitude).toFixed(3)}, {Number(land.longitude).toFixed(3)}
-                  </span>
-                  <span className="text-emerald-700 font-bold">ثبت شده روی نقشه</span>
-                </div>
-              )}
+              <div className="mt-4 pt-3 border-t border-gray-100 space-y-2.5">
+                {land.latitude && land.longitude && (
+                  <div className="flex items-center justify-between text-[11px] text-gray-500">
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-600" /> {Number(land.latitude).toFixed(3)}, {Number(land.longitude).toFixed(3)}
+                    </span>
+                    {land.priorHistory ? (
+                      <span className="text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-black flex items-center gap-1 text-[10px]">
+                        <History className="w-3 h-3" /> دارای سابقه اولیه
+                      </span>
+                    ) : (
+                      <span className="text-emerald-700 font-bold">ثبت شده روی نقشه</span>
+                    )}
+                  </div>
+                )}
+
+                {onOpenDossier && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDossier(land)}
+                    className="w-full py-2.5 px-3 bg-emerald-50 hover:bg-emerald-700 text-emerald-800 hover:text-white border border-emerald-200 hover:border-emerald-700 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>شناسنامه و پرونده قابل چاپ باغ</span>
+                  </button>
+                )}
+              </div>
             </div>
           ))}
           {filteredLands.length === 0 && (
@@ -526,11 +551,18 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                       </div>
 
                       {ownerLands.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap gap-1.5">
                           {ownerLands.map(l => (
-                            <span key={l.id} className="text-[10px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded-md font-bold truncate max-w-[140px]">
-                              {l.name || l.title}
-                            </span>
+                            <button
+                              type="button"
+                              key={l.id}
+                              onClick={() => onOpenDossier && onOpenDossier(l)}
+                              className="text-[10px] bg-gray-100 hover:bg-emerald-100 text-gray-700 hover:text-emerald-900 px-2 py-1 rounded-lg font-bold truncate max-w-[170px] inline-flex items-center gap-1 transition border border-gray-200/80"
+                              title="مشاهده شناسنامه و پرونده این باغ"
+                            >
+                              <FileText className="w-3 h-3 text-emerald-700 shrink-0" />
+                              <span className="truncate">{l.name || l.title}</span>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -555,8 +587,10 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                               waterSourceId: waterSources[0]?.id || '',
                               pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
                               plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
-                              irrigationPeriod: '۲۴ روزه', latitude: 35.118, longitude: 57.184
+                              irrigationPeriod: '۲۴ روزه', latitude: 35.118, longitude: 57.184,
+                              priorHistory: { ...emptyPriorHistory }
                             });
+                            setShowPriorHistorySection(false);
                             setShowLandModal(true);
                           }}
                           className="text-[11px] font-black text-blue-800 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition border border-blue-200"
@@ -688,36 +722,33 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-xs font-black text-gray-700 block">مالک / باغدار *</label>
-                    {!ownerFilter && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingOwner(null);
-                          setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
-                          setShowOwnerModal(true);
-                        }}
-                        className="text-[11px] text-blue-700 hover:text-blue-800 font-black flex items-center gap-1 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-lg border border-blue-200 transition"
-                        title="ثبت باغدار جدید در سامانه"
-                      >
-                        <Plus className="w-3 h-3" /> ثبت مالک جدید
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingOwner(null);
+                        setOwnerForm({ name: '', nationalId: '', mobile: '', phone: '' });
+                        setShowOwnerModal(true);
+                      }}
+                      className="text-[11px] text-blue-700 hover:text-blue-800 font-black flex items-center gap-1 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-lg border border-blue-200 transition"
+                      title="ثبت باغدار جدید در سامانه"
+                    >
+                      <Plus className="w-3 h-3" /> ثبت مالک جدید
+                    </button>
                   </div>
                   <select
                     required
-                    disabled={!!ownerFilter && scopedOwners.length === 1}
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-80"
+                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                     value={landForm.ownerId || ''}
                     onChange={e => setLandForm({ ...landForm, ownerId: e.target.value, farmerId: e.target.value })}
                   >
                     <option value="">-- انتخاب مالک یا باغدار --</option>
-                    {scopedOwners.map(o => (
+                    {owners.map(o => (
                       <option key={o.id} value={o.id}>
                         {o.name} ({o.mobile} | کد ملی: {o.nationalId})
                       </option>
                     ))}
                   </select>
-                  {scopedOwners.length === 0 && (
+                  {owners.length === 0 && (
                     <p className="text-[11px] text-red-600 font-bold mt-1">
                       ⚠️ هنوز هیچ مالکی ثبت نشده است. لطفاً ابتدا از دکمه بالا «ثبت مالک جدید» را بزنید.
                     </p>
@@ -730,13 +761,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                     required
                     type="number"
                     step="0.1"
-                    placeholder="مثال: ۴.۵"
                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                    value={landForm.areaHectares ?? ''}
-                    onChange={e => {
-                      const val = e.target.value === '' ? undefined : parseFloat(e.target.value);
-                      setLandForm({ ...landForm, areaHectares: val, area: val });
-                    }}
+                    value={landForm.areaHectares || 1.0}
+                    onChange={e => setLandForm({ ...landForm, areaHectares: parseFloat(e.target.value) || 1.0, area: parseFloat(e.target.value) || 1.0 })}
                   />
                 </div>
 
@@ -748,7 +775,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                     onChange={e => setLandForm({ ...landForm, waterSourceId: e.target.value })}
                   >
                     <option value="">انتخاب منبع آب...</option>
-                    {scopedWaterSources.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                    {waterSources.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </div>
 
@@ -805,12 +832,10 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">سیستم آبیاری *</label>
                   <select
-                    required
                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                    value={landForm.irrigationSystem || ''}
+                    value={landForm.irrigationSystem || 'قطره‌ای تحت فشار (بابلر / قطره‌چکان)'}
                     onChange={e => setLandForm({ ...landForm, irrigationSystem: e.target.value })}
                   >
-                    <option value="">-- انتخاب سیستم آبیاری --</option>
                     {irrigationItems.length > 0 ? (
                       irrigationItems.map(irr => (
                         <option key={irr.id} value={irr.title}>
@@ -840,6 +865,146 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                     onChange={e => setLandForm({ ...landForm, irrigationPeriod: e.target.value })}
                   />
                 </div>
+              </div>
+
+              {/* بخش قابل باز و بسته شدن: سابقه قبلی باغ در بدو ثبت‌نام */}
+              <div className="rounded-2xl border border-amber-200/90 bg-amber-50/40 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPriorHistorySection(prev => !prev)}
+                  className="w-full px-4 py-3 flex items-center justify-between text-right hover:bg-amber-50 transition"
+                >
+                  <div className="flex items-center gap-2">
+                    <History className="w-4 h-4 text-amber-700 shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-amber-950 block">
+                        سابقه قبلی باغ (در بدو ثبت‌نام و پیش از ورود به سامانه)
+                      </span>
+                      <span className="text-[10px] text-amber-800/80 font-bold">
+                        ثبت سال‌آوری قبلی، آفات مزمن، آخرین چالکود/سمپاشی و یادداشت باغدار برای نمایش در شناسنامه چاپی
+                      </span>
+                    </div>
+                  </div>
+                  {showPriorHistorySection ? (
+                    <ChevronUp className="w-4 h-4 text-amber-800 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-amber-800 shrink-0" />
+                  )}
+                </button>
+
+                {showPriorHistorySection && (
+                  <div className="p-4 pt-2 border-t border-amber-200/70 space-y-3.5 bg-white/80">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-black text-gray-700 mb-1 block">وضعیت باردهی سال قبل</label>
+                        <select
+                          className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                          value={landForm.priorHistory?.lastYearCropStatus || ''}
+                          onChange={e => updatePriorHistoryField('lastYearCropStatus', e.target.value)}
+                        >
+                          <option value="">-- انتخاب وضعیت سال گذشته --</option>
+                          <option value="سال بار (ON)">سال بار (ON)</option>
+                          <option value="سال استراحت (OFF)">سال استراحت (OFF)</option>
+                          <option value="متوسط / متعادل">متوسط / متعادل</option>
+                          <option value="نامشخص">نامشخص</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-black text-gray-700 mb-1 block">
+                          میانگین عملکرد پسته خشک سال‌های قبل (کیلوگرم/هکتار)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="مثال: ۱۸۰۰ کیلوگرم"
+                          className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                          value={landForm.priorHistory?.averageDryYieldKgPerHa || ''}
+                          onChange={e => updatePriorHistoryField('averageDryYieldKgPerHa', e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-gray-700 mb-1.5 block">
+                        سابقه آفات، بیماری‌ها و تنش‌های مزمن باغ (انتخاب چندگزینه‌ای)
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {CHRONIC_ISSUE_OPTIONS.map(issue => {
+                          const selected = (landForm.priorHistory?.chronicIssues || []).includes(issue);
+                          return (
+                            <button
+                              type="button"
+                              key={issue}
+                              onClick={() => toggleChronicIssue(issue)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black border transition ${
+                                selected
+                                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                                  : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-amber-50'
+                              }`}
+                            >
+                              {selected ? '✓ ' : '+ '}
+                              {issue}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-black text-gray-700 mb-1 block">
+                          سابقه کوددهی و چالکود قبلی
+                        </label>
+                        <textarea
+                          rows={2}
+                          placeholder="مثال: چالکود زمستانه با کود دامی و گوگرد در دی‌ماه سال قبل..."
+                          className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                          value={landForm.priorHistory?.nutritionHistory || ''}
+                          onChange={e => updatePriorHistoryField('nutritionHistory', e.target.value)}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-black text-gray-700 mb-1 block">
+                          سابقه سمپاشی و مبارزه قبلی
+                        </label>
+                        <textarea
+                          rows={2}
+                          placeholder="مثال: سموم مصرفی سال گذشته علیه پسیل یا کنه (جهت مدیریت مقاومت)..."
+                          className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                          value={landForm.priorHistory?.sprayingHistory || ''}
+                          onChange={e => updatePriorHistoryField('sprayingHistory', e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-gray-700 mb-1 block">
+                        سابقه هرس، پیوند، شخم و تنش‌های آبی گذشته
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="مثال: آخرین هرس سنگین در بهمن ۱۴۰۳؛ سابقه کم‌آبی تابستان..."
+                        className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                        value={landForm.priorHistory?.agronomyHistory || ''}
+                        onChange={e => updatePriorHistoryField('agronomyHistory', e.target.value)}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-gray-700 mb-1 block">
+                        توضیحات و تاریخچه تکمیلی باغدار در بدو ثبت‌نام
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="سایر نکات مهم درباره خاک، شوری، عملکرد یا وضعیت درختان در سال‌های گذشته..."
+                        className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                        value={landForm.priorHistory?.generalNotes || ''}
+                        onChange={e => updatePriorHistoryField('generalNotes', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Map Location Picker */}

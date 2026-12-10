@@ -1,43 +1,15 @@
 import express from 'express';
+import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
+import mysql from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import crypto from 'crypto';
 import { defaultLookupItems } from './defaultLookups';
 import { standardStoreProducts, matchProductsForTask } from './storeCatalogService';
-import { getTodayJalali } from './jalaliDate';
-import bcrypt from 'bcryptjs';
-import {
-  SUBSCRIPTION_PLANS,
-  SubscriptionStatus,
-  User,
-  hasActiveSubscription,
-  parseSubscriptionDate
-} from './types';
-import {
-  isMySQLConfigured,
-  UsersRepo,
-  OwnersRepo,
-  WaterSourcesRepo,
-  LandsRepo,
-  VisitsRepo,
-  LabAnalysesRepo,
-  TasksRepo,
-  MessagesRepo,
-  LookupsRepo,
-  OpTypesRepo,
-  OperationsRepo,
-  MarketProductsRepo,
-  ConsultationsRepo,
-  AppSettingsRepo,
-  StoreOrdersRepo,
-  StoreProductsCacheRepo,
-  IntegrationAuditLogRepo,
-  executeBatchSyncPush
-} from './db';
 
 dotenv.config();
 
@@ -66,12 +38,7 @@ const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({
-  limit: '50mb',
-  verify: (req: any, _res, buf) => {
-    req.rawBody = buf ? buf.toString('utf8') : '';
-  }
-}));
+app.use(express.json({ limit: '50mb' }));
 
 interface AppDataStore {
   users: any[];
@@ -113,7 +80,17 @@ const seedLands = [
     irrigationSystem: 'قطره‌ای تحت فشار بابلر', 
     irrigationPeriod: '۲۴ روزه', 
     latitude: '35.118', 
-    longitude: '57.184' 
+    longitude: '57.184',
+    priorHistory: {
+      lastYearCropStatus: 'سال استراحت (OFF)',
+      averageDryYieldKgPerHa: '۱۸۵۰',
+      chronicIssues: ['طغیان پسیل پسته', 'شوری خاک و آب'],
+      nutritionHistory: 'چالکود زمستانه با کود گاوی پوسیده + سولفات پتاسیم و گوگرد در دی‌ماه سال قبل',
+      sprayingHistory: 'دو نوبت سمپاشی علیه پسیل (موونتو و استامی‌پراید) در بهار و تابستان سال گذشته',
+      agronomyHistory: 'هرس فرم‌دهی و حذف شاخه‌های خشکیده در بهمن‌ماه؛ بدون تنش آبی شدید',
+      generalNotes: 'باغ در بخش غربی کمی بافت سنگین‌تر دارد و نیاز به پایش دوره‌ای شوری و زهکشی دارد.',
+      recordedAt: '۱۴۰۴/۰۱/۱۰'
+    }
   },
   { 
     id: '2', 
@@ -127,7 +104,17 @@ const seedLands = [
     irrigationSystem: 'قطره‌ای نواری (تیپ)', 
     irrigationPeriod: '۱۸ روزه', 
     latitude: '35.122', 
-    longitude: '57.189' 
+    longitude: '57.189',
+    priorHistory: {
+      lastYearCropStatus: 'سال بار (ON)',
+      averageDryYieldKgPerHa: '۲۴۰۰',
+      chronicIssues: ['کنه برگ‌خوار / گالی', 'کمبود کلسیم و روی'],
+      nutritionHistory: 'تزریق کود کامل ۲۰-۲۰-۲۰ و هیومیک اسید همراه آبیاری قطره‌ای در سال قبل',
+      sprayingHistory: 'یک نوبت کنه‌کش و محلول‌پاشی صابون گیاهی در خرداد سال گذشته',
+      agronomyHistory: 'هرس سبک زمستانه و کنترل مکانیکی علف‌های هرز انجام شده است.',
+      generalNotes: 'پایه‌های UCB1 رشد رویشی بسیار بالایی دارند و در سال بار نیاز به تغذیه منظم کلسیم-بور دارند.',
+      recordedAt: '۱۴۰۴/۰۱/۱۲'
+    }
   }
 ];
 
@@ -291,55 +278,11 @@ const seedTasks = [
   }
 ];
 
-const nowIso = new Date().toISOString();
-const addDaysIso = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-
 const seedUsers = [
-  {
-    id: '1',
-    username: 'admin',
-    password: '123',
-    name: 'مدیر کل سامانه باغات پسته',
-    role: 'admin',
-    subscriptionStatus: 'active' as SubscriptionStatus,
-    subscriptionPlan: 'annual',
-    subscriptionStartsAt: nowIso,
-    subscriptionEndsAt: addDaysIso(365)
-  },
-  {
-    id: '2',
-    username: 'operator1',
-    password: '123',
-    name: 'مهندس رمضانی (اپراتور سامانه)',
-    role: 'operator',
-    subscriptionStatus: 'active' as SubscriptionStatus,
-    subscriptionPlan: 'quarterly',
-    subscriptionStartsAt: nowIso,
-    subscriptionEndsAt: addDaysIso(90)
-  },
-  {
-    id: '3',
-    username: 'expert1',
-    password: '123',
-    name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)',
-    role: 'expert',
-    subscriptionStatus: 'active' as SubscriptionStatus,
-    subscriptionPlan: 'annual',
-    subscriptionStartsAt: nowIso,
-    subscriptionEndsAt: addDaysIso(365)
-  },
-  {
-    id: '101',
-    username: '09131234567',
-    password: '123',
-    name: 'حاج علی رضایی (باغدار)',
-    role: 'farmer',
-    ownerId: '1',
-    subscriptionStatus: 'trial' as SubscriptionStatus,
-    subscriptionPlan: 'trial',
-    subscriptionStartsAt: nowIso,
-    subscriptionEndsAt: addDaysIso(14)
-  }
+  { id: '1', username: 'admin', password: '123', name: 'مدیر کل سامانه باغات پسته', role: 'admin' },
+  { id: '2', username: 'operator1', password: '123', name: 'مهندس رمضانی (اپراتور سامانه)', role: 'operator' },
+  { id: '3', username: 'expert1', password: '123', name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', role: 'expert' },
+  { id: '101', username: '09131234567', password: '123', name: 'حاج علی رضایی (باغدار)', role: 'farmer', ownerId: '1' }
 ];
 
 const seedMessages = [
@@ -394,21 +337,10 @@ function loadLocalStore() {
     if (fs.existsSync(STORAGE_FILE)) {
       const raw = fs.readFileSync(STORAGE_FILE, 'utf8');
       const parsed = JSON.parse(raw);
-      const rawUsers = (parsed.users && parsed.users.length > 0) ? parsed.users : defaultData.users;
-      const normalizedUsers = rawUsers.map((u: any) => {
-        const seedMatch = seedUsers.find(su => su.id === u.id);
-        return {
-          ...u,
-          subscriptionStatus: u.subscriptionStatus ?? seedMatch?.subscriptionStatus ?? 'none',
-          subscriptionPlan: u.subscriptionPlan ?? seedMatch?.subscriptionPlan ?? null,
-          subscriptionStartsAt: u.subscriptionStartsAt ?? seedMatch?.subscriptionStartsAt ?? null,
-          subscriptionEndsAt: u.subscriptionEndsAt ?? seedMatch?.subscriptionEndsAt ?? null
-        };
-      });
       localStore = {
         ...defaultData,
         ...parsed,
-        users: normalizedUsers,
+        users: (parsed.users && parsed.users.length > 0) ? parsed.users : defaultData.users,
         owners: (parsed.owners && parsed.owners.length > 0) ? parsed.owners : (parsed.farmers || defaultData.owners),
         water_sources: (parsed.water_sources && parsed.water_sources.length > 0) ? parsed.water_sources : defaultData.water_sources,
         lands: (parsed.lands && parsed.lands.length > 0) ? parsed.lands : defaultData.lands,
@@ -438,6 +370,730 @@ function saveLocalStore() {
 
 // Initialize on startup
 loadLocalStore();
+
+// =========================================================================
+// اتصال واقعی به پایگاه‌داده MySQL با Connection Pool و Fallback خودکار به JSON
+// =========================================================================
+
+interface ColumnMeta {
+  dataType: string;
+  isNullable: boolean;
+  columnDefault: string | null;
+}
+
+// جدول‌های مجاز جهت جلوگیری از SQL Injection
+const MYSQL_CORE_TABLES: ReadonlyArray<keyof AppDataStore> = [
+  'users',
+  'owners',
+  'water_sources',
+  'lands',
+  'visits',
+  'lab_analyses',
+  'tasks',
+  'messages',
+  'lookups',
+  'operations',
+  'products',
+  'op_types',
+  'consultations'
+];
+
+// ستون‌های بولی که در MySQL به صورت TINYINT(1) ذخیره می‌شوند
+const BOOLEAN_COLUMNS = new Set([
+  'is_active',
+  'is_deleted',
+  'lab_sample_taken',
+  'is_approved',
+  'created_offline',
+  'farmer_done',
+  'is_confirmed',
+  'is_read'
+]);
+
+// ستون‌های عددی که خروجی DECIMAL در mysql2 به صورت رشته برمی‌گرداند
+const NUMERIC_COLUMNS = new Set([
+  'area_hectares',
+  'well_depth',
+  'planting_year',
+  'temperature',
+  'humidity',
+  'wind_speed',
+  'visit_duration_min',
+  'photos_taken',
+  'soil_ec',
+  'soil_ph',
+  'soil_tnv',
+  'soil_oc',
+  'soil_sar',
+  'leaf_n',
+  'leaf_p',
+  'leaf_ref_k',
+  'leaf_fe',
+  'leaf_zn',
+  'leaf_b',
+  'display_order',
+  'version',
+  'cost'
+]);
+
+let mysqlPool: Pool | null = null;
+let isMySQLConnected = false;
+let mysqlLastError: string | null = null;
+const dbSchemaCache = new Map<string, Map<string, ColumnMeta>>();
+
+// تبدیل ارقام فارسی/عربی به انگلیسی برای فیلدهای عددی MySQL
+function toEnglishDigits(value: string): string {
+  return value
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
+}
+
+// تبدیل camelCase به snake_case (سازگار با ورودی‌های از پیش snake_case)
+function toSnakeCase(key: string): string {
+  return key.replace(/([A-Z])/g, '_$1').toLowerCase();
+}
+
+// تبدیل snake_case به camelCase
+function toCamelCase(key: string): string {
+  return key.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+// فرمت تاریخ برای ستون‌های TIMESTAMP / DATETIME در MySQL
+function formatMySQLTimestamp(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 19).replace('T', ' ');
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(trimmed)) {
+      return trimmed.slice(0, 19).replace('T', ' ');
+    }
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime()) && /^\d{4}-/.test(trimmed)) {
+      return parsed.toISOString().slice(0, 19).replace('T', ' ');
+    }
+  }
+  return null;
+}
+
+// بررسی ساختار جداول موجود در MySQL و افزودن خودکار ستون‌های Soft Delete و Version در صورت نبود
+async function loadAndEnsureMySQLSchema(pool: Pool): Promise<void> {
+  const fetchColumns = async () => {
+    dbSchemaCache.clear();
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()`
+    );
+    for (const row of rows) {
+      const tableName = String(row.TABLE_NAME);
+      if (!dbSchemaCache.has(tableName)) {
+        dbSchemaCache.set(tableName, new Map());
+      }
+      dbSchemaCache.get(tableName)!.set(String(row.COLUMN_NAME), {
+        dataType: String(row.DATA_TYPE).toLowerCase(),
+        isNullable: String(row.IS_NULLABLE).toUpperCase() === 'YES',
+        columnDefault: row.COLUMN_DEFAULT !== null && row.COLUMN_DEFAULT !== undefined ? String(row.COLUMN_DEFAULT) : null
+      });
+    }
+  };
+
+  await fetchColumns();
+
+  // اطمینان از وجود ستون‌های is_deleted، version و updated_at روی جداول اصلی موجود
+  let schemaAltered = false;
+  for (const table of MYSQL_CORE_TABLES) {
+    const cols = dbSchemaCache.get(table);
+    if (!cols) continue;
+
+    if (!cols.has('is_deleted')) {
+      try {
+        await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`is_deleted\` TINYINT(1) NOT NULL DEFAULT 0`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[MySQL] عدم امکان افزودن ستون is_deleted به جدول ${table}:`, err?.message);
+      }
+    }
+
+    if (!cols.has('version')) {
+      try {
+        await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`version\` INT NOT NULL DEFAULT 1`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[MySQL] عدم امکان افزودن ستون version به جدول ${table}:`, err?.message);
+      }
+    }
+
+    if (!cols.has('updated_at')) {
+      try {
+        await pool.query(
+          `ALTER TABLE \`${table}\` ADD COLUMN \`updated_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`
+        );
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[MySQL] عدم امکان افزودن ستون updated_at به جدول ${table}:`, err?.message);
+      }
+    }
+    if (table === 'lands' && !cols.has('prior_history')) {
+      try {
+        await pool.query('ALTER TABLE `lands` ADD COLUMN `prior_history` TEXT DEFAULT NULL');
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn('[MySQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
+      }
+    }
+  }
+
+  if (schemaAltered) {
+    await fetchColumns();
+  }
+}
+
+// راه‌اندازی Connection Pool دیتابیس MySQL با Fallback امن به فایل JSON
+async function initMySQL(): Promise<boolean> {
+  const host = process.env.MYSQL_HOST?.trim();
+  const database = process.env.MYSQL_DATABASE?.trim();
+  const user = process.env.MYSQL_USER?.trim();
+  const password = process.env.MYSQL_PASSWORD ?? '';
+  const port = process.env.MYSQL_PORT ? parseInt(process.env.MYSQL_PORT, 10) : 3306;
+
+  if (!host || !database || !user) {
+    isMySQLConnected = false;
+    mysqlLastError = 'متغیرهای محیطی MySQL تنظیم نشده‌اند (حالت Fallback به JSON فعال است).';
+    console.log('[AgriManage] متغیرهای MYSQL تنظیم نشده‌اند؛ سامانه از ذخیره‌ساز JSON (agri_storage.json) استفاده می‌کند.');
+    return false;
+  }
+
+  try {
+    const pool = mysql.createPool({
+      host,
+      port: Number.isFinite(port) ? port : 3306,
+      database,
+      user,
+      password,
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 0,
+      charset: 'utf8mb4',
+      connectTimeout: 5000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000
+    });
+
+    // تست واقعی اتصال
+    const conn = await pool.getConnection();
+    await conn.ping();
+    conn.release();
+
+    await loadAndEnsureMySQLSchema(pool);
+
+    mysqlPool = pool;
+    isMySQLConnected = true;
+    mysqlLastError = null;
+    console.log(`[AgriManage] اتصال به پایگاه‌داده MySQL (${database}@${host}:${port}) با موفقیت برقرار شد.`);
+    return true;
+  } catch (err: any) {
+    isMySQLConnected = false;
+    mysqlLastError = err?.message || 'خطا در برقراری ارتباط با MySQL';
+    if (mysqlPool) {
+      try {
+        await mysqlPool.end();
+      } catch {
+        // ignore close errors
+      }
+      mysqlPool = null;
+    }
+    console.warn(`[AgriManage] اتصال به MySQL ناموفق بود (${mysqlLastError})؛ Fallback خودکار به agri_storage.json فعال شد.`);
+    return false;
+  }
+}
+
+// بررسی اینکه آیا جدول مورد نظر در MySQL در دسترس است یا خیر
+function canUseMySQLForTable(table: keyof AppDataStore): boolean {
+  return Boolean(isMySQLConnected && mysqlPool && dbSchemaCache.has(table));
+}
+
+// نگاشت نام فیلد ورودی (camelCase یا snake_case) به نام ستون واقعی MySQL
+function resolveDbColumnName(table: keyof AppDataStore, rawKey: string, cols: Map<string, ColumnMeta>): string | null {
+  if (cols.has(rawKey)) return rawKey;
+
+  // نگاشت‌های خاص جهت سازگاری کامل بین فرانت‌اند و اسکیمای MySQL
+  if (table === 'lookups' && (rawKey === 'order' || rawKey === 'displayOrder')) {
+    return cols.has('display_order') ? 'display_order' : null;
+  }
+  if ((table === 'users' || table === 'lands') && rawKey === 'farmerId') {
+    return cols.has('owner_id') ? 'owner_id' : null;
+  }
+  if (table === 'lands' && rawKey === 'area') {
+    return cols.has('area_hectares') ? 'area_hectares' : null;
+  }
+
+  const snake = toSnakeCase(rawKey);
+  if (cols.has(snake)) return snake;
+
+  return null;
+}
+
+// پاکسازی و تطبیق نوع داده مقدار ورودی با نوع ستون در MySQL
+function coerceValueForColumn(colName: string, rawValue: any, meta: ColumnMeta): any {
+  if (rawValue === undefined) return undefined;
+  if (rawValue === null) return null;
+
+  if (BOOLEAN_COLUMNS.has(colName)) {
+    if (typeof rawValue === 'boolean') return rawValue ? 1 : 0;
+    if (typeof rawValue === 'number') return rawValue ? 1 : 0;
+    if (typeof rawValue === 'string') {
+      const lower = rawValue.trim().toLowerCase();
+      return lower === '1' || lower === 'true' ? 1 : 0;
+    }
+    return 0;
+  }
+
+  if (meta.dataType === 'timestamp' || meta.dataType === 'datetime') {
+    return formatMySQLTimestamp(rawValue);
+  }
+
+  if (['int', 'tinyint', 'smallint', 'mediumint', 'bigint'].includes(meta.dataType)) {
+    if (rawValue === '') return null;
+    const cleaned = typeof rawValue === 'string' ? toEnglishDigits(rawValue).trim() : rawValue;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? Math.round(num) : null;
+  }
+
+  if (['decimal', 'float', 'double'].includes(meta.dataType)) {
+    if (rawValue === '') return null;
+    const cleaned = typeof rawValue === 'string' ? toEnglishDigits(rawValue).trim() : rawValue;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  if (typeof rawValue === 'object') {
+    return JSON.stringify(rawValue);
+  }
+
+  return String(rawValue);
+}
+
+// تبدیل ردیف MySQL (snake_case) به آبجکت سازگار با فرانت‌اند (camelCase)
+function mapDbRowToClientRecord(table: keyof AppDataStore, row: Record<string, any>): Record<string, any> {
+  const result: Record<string, any> = {};
+
+  for (const [col, val] of Object.entries(row)) {
+    if (col === 'is_deleted') {
+      continue;
+    }
+
+    const camelKey = table === 'lookups' && col === 'display_order' ? 'order' : toCamelCase(col);
+
+    if (val === null || val === undefined) {
+      continue;
+    }
+
+    if (BOOLEAN_COLUMNS.has(col)) {
+      result[camelKey] = Boolean(Number(val));
+    } else if (NUMERIC_COLUMNS.has(col)) {
+      const num = Number(val);
+      result[camelKey] = Number.isFinite(num) ? num : val;
+    } else if (val instanceof Date) {
+      result[camelKey] = val.toISOString();
+    } else if (col === 'prior_history' && typeof val === 'string') {
+      try {
+        result[camelKey] = JSON.parse(val);
+      } catch {
+        result[camelKey] = { generalNotes: val };
+      }
+    } else if (col === 'latitude' || col === 'longitude') {
+      result[camelKey] = String(val);
+    } else {
+      result[camelKey] = val;
+    }
+  }
+
+  // حفظ سازگاری با فیلدهای معادل در رابط کاربری
+  if (table === 'lands' && !result.title && result.name) {
+    result.title = result.name;
+  }
+  if (table === 'users' && result.ownerId && !result.farmerId) {
+    result.farmerId = result.ownerId;
+  }
+
+  return result;
+}
+
+// تبدیل رکورد ورودی (camelCase یا snake_case) به ستون‌های معتبر MySQL
+function mapRecordToDbColumns(
+  table: keyof AppDataStore,
+  record: Record<string, any>,
+  isInsert: boolean
+): Record<string, any> {
+  const cols = dbSchemaCache.get(table);
+  if (!cols) return {};
+
+  const dbPayload: Record<string, any> = {};
+
+  for (const [rawKey, rawVal] of Object.entries(record || {})) {
+    const colName = resolveDbColumnName(table, rawKey, cols);
+    if (!colName) continue;
+    // ستون‌های سیستمی جداگانه مدیریت می‌شوند
+    if (colName === 'updated_at') continue;
+
+    const meta = cols.get(colName)!;
+    const coerced = coerceValueForColumn(colName, rawVal, meta);
+
+    // در صورت نامعتبر بودن تاریخ برای ستون TIMESTAMP، اجازه می‌دهیم MySQL مقدار پیش‌فرض بگذارد
+    if ((meta.dataType === 'timestamp' || meta.dataType === 'datetime') && coerced === null) {
+      continue;
+    }
+    if (coerced !== undefined) {
+      dbPayload[colName] = coerced;
+    }
+  }
+
+  // تکمیل مقادیر اجباری (NOT NULL بدون پیش‌فرض) در حالت درج جدید
+  if (isInsert) {
+    for (const [colName, meta] of cols.entries()) {
+      if (colName === 'id' || colName === 'updated_at' || colName === 'is_deleted' || colName === 'version') {
+        continue;
+      }
+      if (!meta.isNullable && meta.columnDefault === null && (dbPayload[colName] === undefined || dbPayload[colName] === null)) {
+        if (['varchar', 'text', 'char'].includes(meta.dataType)) {
+          dbPayload[colName] = '';
+        } else if (['int', 'tinyint', 'smallint', 'mediumint', 'bigint', 'decimal', 'float', 'double'].includes(meta.dataType)) {
+          dbPayload[colName] = 0;
+        }
+      }
+    }
+  }
+
+  return dbPayload;
+}
+
+// فیلتر رکوردهای فعال (حذف‌نشده) در حالت JSON Fallback
+function filterActiveJsonRecords(records: any[]): any[] {
+  return (records || []).filter((r: any) => r && r.isDeleted !== true && Number(r.is_deleted) !== 1);
+}
+
+// نرمال‌سازی کلیدهای snake_case به camelCase برای ذخیره یکپارچه در JSON Fallback
+function normalizeRecordKeysForJson(table: keyof AppDataStore, data: Record<string, any>): Record<string, any> {
+  const normalized: Record<string, any> = {};
+  for (const [key, val] of Object.entries(data || {})) {
+    if (table === 'lookups' && key === 'display_order') {
+      normalized.order = val;
+    } else if (key.includes('_') && key !== 'is_deleted' && key !== 'updated_at') {
+      normalized[toCamelCase(key)] = val;
+    } else {
+      normalized[key] = val;
+    }
+  }
+  return normalized;
+}
+
+// --- توابع لایه دسترسی به داده (MySQL با Fallback خودکار به JSON) ---
+
+// خواندن تمام رکوردهای فعال یک جدول (با فیلتر Soft Delete و پشتیبانی اختیاری از since)
+async function getTableRows(table: keyof AppDataStore, since?: string): Promise<any[]> {
+  if (canUseMySQLForTable(table) && mysqlPool) {
+    try {
+      const cols = dbSchemaCache.get(table)!;
+      const conditions: string[] = [];
+      const params: any[] = [];
+
+      if (cols.has('is_deleted')) {
+        conditions.push('COALESCE(`is_deleted`, 0) = 0');
+      }
+      if (since && cols.has('updated_at')) {
+        const formattedSince = formatMySQLTimestamp(since);
+        if (formattedSince) {
+          conditions.push('`updated_at` >= ?');
+          params.push(formattedSince);
+        }
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const orderClause = cols.has('display_order') ? 'ORDER BY `display_order` ASC' : '';
+      const [rows] = await mysqlPool.query<RowDataPacket[]>(
+        `SELECT * FROM \`${table}\` ${whereClause} ${orderClause}`,
+        params
+      );
+      return rows.map((row) => mapDbRowToClientRecord(table, row));
+    } catch (err: any) {
+      console.warn(`[MySQL] خطا در خواندن جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  }
+
+  return filterActiveJsonRecords((localStore as any)[table] || (defaultData as any)[table] || []);
+}
+
+// درج یا به‌روزرسانی رکورد (با مدیریت خودکار updated_at و version)
+async function upsertTableRecord(
+  table: keyof AppDataStore,
+  action: 'insert' | 'update',
+  recordId: string,
+  rawData: Record<string, any>
+): Promise<{ id: string; version: number; updatedAt: string }> {
+  const id = String(recordId || rawData?.id || Math.random().toString(36).substring(2, 11));
+  const nowIso = new Date().toISOString();
+
+  if (canUseMySQLForTable(table) && mysqlPool) {
+    try {
+      const cols = dbSchemaCache.get(table)!;
+      const hasVersion = cols.has('version');
+      const hasUpdatedAt = cols.has('updated_at');
+      const hasIsDeleted = cols.has('is_deleted');
+
+      const [existingRows] = await mysqlPool.query<RowDataPacket[]>(
+        hasVersion
+          ? `SELECT \`id\`, \`version\` FROM \`${table}\` WHERE \`id\` = ? LIMIT 1`
+          : `SELECT \`id\` FROM \`${table}\` WHERE \`id\` = ? LIMIT 1`,
+        [id]
+      );
+
+      const exists = existingRows.length > 0;
+
+      if (exists && action === 'update') {
+        const currentVersion = hasVersion ? Number(existingRows[0].version) || 1 : 1;
+        const dbPayload = mapRecordToDbColumns(table, rawData, false);
+        delete dbPayload.id;
+        delete dbPayload.version;
+        delete dbPayload.is_deleted;
+
+        const setParts: string[] = [];
+        const params: any[] = [];
+
+        for (const [col, val] of Object.entries(dbPayload)) {
+          setParts.push(`\`${col}\` = ?`);
+          params.push(val);
+        }
+
+        if (hasIsDeleted) {
+          setParts.push('`is_deleted` = 0');
+        }
+        if (hasUpdatedAt) {
+          setParts.push('`updated_at` = CURRENT_TIMESTAMP');
+        }
+        if (hasVersion) {
+          setParts.push('`version` = COALESCE(`version`, 1) + 1');
+        }
+
+        if (setParts.length > 0) {
+          params.push(id);
+          await mysqlPool.query(`UPDATE \`${table}\` SET ${setParts.join(', ')} WHERE \`id\` = ?`, params);
+        }
+
+        return { id, version: currentVersion + 1, updatedAt: nowIso };
+      }
+
+      // حالت insert یا upsert (اگر در حالت update رکورد هنوز در دیتابیس نباشد)
+      const dbPayload = mapRecordToDbColumns(table, { ...rawData, id }, true);
+      dbPayload.id = id;
+      if (hasIsDeleted) {
+        dbPayload.is_deleted = 0;
+      }
+      if (hasVersion) {
+        dbPayload.version = Number(rawData?.version) > 0 ? Number(rawData.version) : 1;
+      }
+
+      const colNames = Object.keys(dbPayload);
+      const placeholders = colNames.map(() => '?').join(', ');
+      const values = colNames.map((c) => dbPayload[c]);
+
+      const updateParts: string[] = [];
+      for (const col of colNames) {
+        if (col === 'id' || col === 'version' || col === 'is_deleted') continue;
+        if (col === 'created_at' && cols.get(col)?.dataType === 'timestamp') continue;
+        updateParts.push(`\`${col}\` = VALUES(\`${col}\`)`);
+      }
+      if (hasIsDeleted) {
+        updateParts.push('`is_deleted` = 0');
+      }
+      if (hasUpdatedAt) {
+        updateParts.push('`updated_at` = CURRENT_TIMESTAMP');
+      }
+      if (hasVersion) {
+        updateParts.push('`version` = COALESCE(`version`, 1) + 1');
+      }
+
+      const sql = `INSERT INTO \`${table}\` (${colNames.map((c) => `\`${c}\``).join(', ')})
+                   VALUES (${placeholders})
+                   ON DUPLICATE KEY UPDATE ${updateParts.join(', ')}`;
+
+      await mysqlPool.query(sql, values);
+      const nextVersion = exists ? (Number(existingRows[0].version) || 1) + 1 : (Number(dbPayload.version) || 1);
+      return { id, version: nextVersion, updatedAt: nowIso };
+    } catch (err: any) {
+      console.warn(`[MySQL] خطا در ذخیره رکورد در جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  }
+
+  // Fallback به فایل JSON با مدیریت version، updatedAt و is_deleted
+  const normalizedData = normalizeRecordKeysForJson(table, rawData);
+  const tableArray: any[] = Array.isArray((localStore as any)[table]) ? [...(localStore as any)[table]] : [];
+  const idx = tableArray.findIndex((r: any) => String(r.id) === id);
+
+  let nextVersion = 1;
+  if (idx >= 0) {
+    nextVersion = (Number(tableArray[idx].version) || 1) + 1;
+    tableArray[idx] = {
+      ...tableArray[idx],
+      ...normalizedData,
+      id,
+      isDeleted: false,
+      is_deleted: 0,
+      version: nextVersion,
+      updatedAt: nowIso
+    };
+  } else {
+    nextVersion = Number(normalizedData.version) > 0 ? Number(normalizedData.version) : 1;
+    tableArray.unshift({
+      ...normalizedData,
+      id,
+      isDeleted: false,
+      is_deleted: 0,
+      version: nextVersion,
+      updatedAt: nowIso
+    });
+  }
+
+  (localStore as any)[table] = tableArray;
+  saveLocalStore();
+  return { id, version: nextVersion, updatedAt: nowIso };
+}
+
+// حذف نرم رکورد (Soft Delete: تنظیم is_deleted = 1 و بروزرسانی updated_at و version)
+async function softDeleteTableRecord(table: keyof AppDataStore, recordId: string): Promise<boolean> {
+  const id = String(recordId);
+  const nowIso = new Date().toISOString();
+
+  if (canUseMySQLForTable(table) && mysqlPool) {
+    try {
+      const cols = dbSchemaCache.get(table)!;
+      const setParts: string[] = [];
+
+      if (cols.has('is_deleted')) {
+        setParts.push('`is_deleted` = 1');
+      } else if (cols.has('is_active')) {
+        setParts.push('`is_active` = 0');
+      }
+      if (cols.has('updated_at')) {
+        setParts.push('`updated_at` = CURRENT_TIMESTAMP');
+      }
+      if (cols.has('version')) {
+        setParts.push('`version` = COALESCE(`version`, 1) + 1');
+      }
+
+      if (setParts.length > 0) {
+        await mysqlPool.query(`UPDATE \`${table}\` SET ${setParts.join(', ')} WHERE \`id\` = ?`, [id]);
+      } else {
+        await mysqlPool.query(`DELETE FROM \`${table}\` WHERE \`id\` = ?`, [id]);
+      }
+      return true;
+    } catch (err: any) {
+      console.warn(`[MySQL] خطا در حذف نرم رکورد از جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  }
+
+  // Fallback به Soft Delete روی JSON
+  const tableArray: any[] = Array.isArray((localStore as any)[table]) ? [...(localStore as any)[table]] : [];
+  (localStore as any)[table] = tableArray.map((r: any) =>
+    String(r.id) === id
+      ? {
+          ...r,
+          isDeleted: true,
+          is_deleted: 1,
+          version: (Number(r.version) || 1) + 1,
+          updatedAt: nowIso
+        }
+      : r
+  );
+  saveLocalStore();
+  return true;
+}
+
+// همگام‌سازی کامل آرایه یک جدول (مورد استفاده در رابط وب و صف‌های دسته‌ای)
+async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): Promise<number> {
+  if (!Array.isArray(records)) return 0;
+
+  if (canUseMySQLForTable(table) && mysqlPool) {
+    try {
+      const incomingIds = new Set<string>();
+      for (const rec of records) {
+        if (!rec || !rec.id) continue;
+        const id = String(rec.id);
+        incomingIds.add(id);
+        await upsertTableRecord(table, 'update', id, rec);
+      }
+
+      // رکوردهای حذف‌شده در کلاینت به صورت Soft Delete علامت‌گذاری می‌شوند
+      const cols = dbSchemaCache.get(table)!;
+      if (cols.has('is_deleted')) {
+        const [existingRows] = await mysqlPool.query<RowDataPacket[]>(
+          `SELECT \`id\` FROM \`${table}\` WHERE COALESCE(\`is_deleted\`, 0) = 0`
+        );
+        for (const row of existingRows) {
+          const existingId = String(row.id);
+          if (!incomingIds.has(existingId)) {
+            await softDeleteTableRecord(table, existingId);
+          }
+        }
+      }
+      return records.length;
+    } catch (err: any) {
+      console.warn(`[MySQL] خطا در همگام‌سازی دسته‌ای جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  }
+
+  // Fallback به JSON
+  const nowIso = new Date().toISOString();
+  const prevArray: any[] = Array.isArray((localStore as any)[table]) ? (localStore as any)[table] : [];
+  const prevMap = new Map(prevArray.map((r: any) => [String(r.id), r]));
+  const incomingIds = new Set<string>();
+
+  const nextArray = records.map((rec: any) => {
+    const id = String(rec.id || Math.random().toString(36).substring(2, 11));
+    incomingIds.add(id);
+    const prev = prevMap.get(id);
+    return {
+      ...normalizeRecordKeysForJson(table, rec),
+      id,
+      isDeleted: false,
+      is_deleted: 0,
+      version: prev ? (Number(prev.version) || 1) + 1 : (Number(rec.version) || 1),
+      updatedAt: nowIso
+    };
+  });
+
+  // حفظ رکوردهای حذف‌شده به شکل Soft Delete در JSON
+  for (const prev of prevArray) {
+    const prevId = String(prev.id);
+    if (!incomingIds.has(prevId)) {
+      nextArray.push({
+        ...prev,
+        isDeleted: true,
+        is_deleted: 1,
+        version: (Number(prev.version) || 1) + 1,
+        updatedAt: nowIso
+      });
+    }
+  }
+
+  (localStore as any)[table] = nextArray;
+  saveLocalStore();
+  return records.length;
+}
+
+// ثبت لاگ همگام‌سازی در جدول sync_logs در صورت اتصال به MySQL
+async function recordSyncLog(deviceId: string | undefined, syncType: 'push' | 'pull' | 'full', count: number, clientTime?: string) {
+  if (!isMySQLConnected || !mysqlPool || !dbSchemaCache.has('sync_logs')) return;
+  try {
+    await mysqlPool.query(
+      'INSERT INTO `sync_logs` (`device_id`, `sync_type`, `records_synced`, `client_time`) VALUES (?, ?, ?, ?)',
+      [deviceId || 'web_client', syncType, count, clientTime || new Date().toISOString()]
+    );
+  } catch {
+    // خطای لاگ نباید عملیات سینک را متوقف کند
+  }
+}
 
 // --- Supabase Client (Fault-tolerant with auto fallback) ---
 const supabaseUrl = process.env.SUPABASE_URL || '';
@@ -506,12 +1162,13 @@ function normalizeTableName(table: string): keyof AppDataStore {
 
 // API Routes
 app.get('/api/status', (req, res) => {
-  const dbStatus = isMySQLConfigured() ? 'mysql_cpanel' : (isSupabaseConfigured ? 'configured' : 'local_storage');
   res.json({
-    database: dbStatus,
-    provider: isMySQLConfigured()
-      ? 'سامانه مدیریت باغات پسته (پایگاه داده رابطه‌ای MySQL هاست cPanel)'
-      : 'سامانه مدیریت باغات پسته (ذخیره‌ساز بومی پایدار و آماده cPanel)',
+    database: isMySQLConnected ? 'mysql' : (isSupabaseConfigured ? 'configured' : 'local_storage'),
+    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
+    mysqlConnected: isMySQLConnected,
+    provider: isMySQLConnected
+      ? 'سامانه مدیریت باغات پسته (متصل به پایگاه‌داده MySQL cPanel)'
+      : 'سامانه مدیریت باغات پسته (ذخیره‌ساز بومی پایدار JSON - حالت Fallback)',
     siteTitle: 'سامانه جامع مدیریت باغات پسته',
     themeColor: '#1a5c2a',
     offlineSupported: true,
@@ -519,353 +1176,77 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-const SESSION_RUNTIME_SECRET =
-  process.env.JWT_SECRET ||
-  process.env.SESSION_SECRET ||
-  process.env.STORE_SHARED_SECRET ||
-  crypto.randomBytes(32).toString('hex');
-
-function parseCookies(cookieHeader?: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (key) {
-      try {
-        out[key] = decodeURIComponent(val);
-      } catch {
-        out[key] = val;
-      }
-    }
-  }
-  return out;
-}
-
-function signSessionToken(user: { id: string; role: string }): string {
-  const nowSec = Math.floor(Date.now() / 1000);
-  return createSignedJwt(
-    {
-      sub: user.id,
-      role: user.role,
-      iat: nowSec,
-      exp: nowSec + 60 * 60 * 24 * 7 // 7 days
-    },
-    SESSION_RUNTIME_SECRET
-  );
-}
-
-function verifySessionToken(token?: string | null): { id: string; role: string } | null {
-  if (!token) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [b64Header, b64Payload, b64Sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_RUNTIME_SECRET)
-    .update(`${b64Header}.${b64Payload}`)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(b64Sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(Buffer.from(b64Payload, 'base64url').toString('utf8'));
-    if (!payload.sub || typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
-      return null;
-    }
-    return { id: String(payload.sub), role: String(payload.role || 'farmer') };
-  } catch {
-    return null;
-  }
-}
-
-function getSessionFromRequest(req: express.Request): { id: string; role: string } | null {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const verified = verifySessionToken(authHeader.slice(7).trim());
-    if (verified) return verified;
-  }
-
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies.agrimanage_session;
-  if (cookieToken) {
-    // Verify Origin / X-Requested-With for cookie-authenticated mutating calls
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const origin = req.headers.origin;
-      const expectedHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
-      const hasCustomHeader = Boolean(req.headers['x-requested-with']);
-      if (origin && expectedHost) {
-        try {
-          const originHost = new URL(origin).host;
-          if (originHost !== expectedHost && !hasCustomHeader) {
-            return null;
-          }
-        } catch {
-          return null;
-        }
-      }
-    }
-    return verifySessionToken(cookieToken);
-  }
-
-  return null;
-}
-
-function formatPublicUser(u: any): User {
-  return {
-    id: u.id,
-    name: u.name,
-    username: u.username,
-    role: u.role,
-    ownerId: u.ownerId || u.farmerId,
-    isFirstLogin: Boolean(u.isFirstLogin),
-    subscriptionStatus: (u.subscriptionStatus || 'none') as SubscriptionStatus,
-    subscriptionPlan: u.subscriptionPlan || null,
-    subscriptionStartsAt: u.subscriptionStartsAt || null,
-    subscriptionEndsAt: u.subscriptionEndsAt || null
-  };
-}
-
-async function resolveCurrentUser(userId: string): Promise<User | null> {
-  if (isMySQLConfigured()) {
-    try {
-      const dbUser = await UsersRepo.findById(userId);
-      if (dbUser) return dbUser;
-    } catch (err) {
-      console.error('resolveCurrentUser MySQL error:', err);
-    }
-  }
-  const localUser = (localStore.users || []).find((u: any) => u.id === userId);
-  return localUser ? formatPublicUser(localUser) : null;
-}
-
-function setSessionCookie(res: express.Response, token: string) {
-  res.setHeader(
-    'Set-Cookie',
-    `agrimanage_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${60 * 60 * 24 * 7}`
-  );
-}
-
-// Auth Login endpoint (Supports both Web and Mobile App clients)
+// احراز هویت کاربر با MySQL و Fallback خودکار به JSON
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) {
     return res.status(400).json({ error: 'نام کاربری و کلمه عبور الزامی است.' });
   }
 
-  if (isMySQLConfigured()) {
-    try {
-      const user = await UsersRepo.findByUsername(username);
-      if (user) {
-        const isMatch = await UsersRepo.verifyPassword(password.trim(), user.passwordHash);
-        if (isMatch) {
-          const token = signSessionToken({ id: user.id, role: user.role });
-          setSessionCookie(res, token);
-          return res.json({
-            success: true,
-            token,
-            user: formatPublicUser(user)
-          });
-        }
-      }
-      return res.status(401).json({ error: 'نام کاربری یا کلمه عبور اشتباه است.' });
-    } catch (err: any) {
-      console.error('MySQL Auth fallback:', err);
-    }
-  }
+  const trimmedUsername = String(username).trim();
+  const trimmedPassword = String(password).trim();
+  let user: any = null;
 
-  // Fallback to localStore
-  const user = (localStore.users || []).find((u: any) => {
-    if (u.username.toLowerCase() !== String(username).trim().toLowerCase()) return false;
-    const rawPass = String(password).trim();
-    if (u.passwordHash && (u.passwordHash.startsWith('$2a$') || u.passwordHash.startsWith('$2b$'))) {
-      return bcrypt.compareSync(rawPass, u.passwordHash);
+  // ۱. تلاش برای احراز هویت از MySQL
+  if (canUseMySQLForTable('users') && mysqlPool) {
+    try {
+      const cols = dbSchemaCache.get('users')!;
+      const extraConds: string[] = [];
+      if (cols.has('is_deleted')) extraConds.push('COALESCE(`is_deleted`, 0) = 0');
+      if (cols.has('is_active')) extraConds.push('COALESCE(`is_active`, 1) = 1');
+
+      const extraWhere = extraConds.length > 0 ? ` AND ${extraConds.join(' AND ')}` : '';
+      const [rows] = await mysqlPool.query<RowDataPacket[]>(
+        `SELECT * FROM \`users\` WHERE LOWER(\`username\`) = LOWER(?) AND \`password\` = ?${extraWhere} LIMIT 1`,
+        [trimmedUsername, trimmedPassword]
+      );
+
+      if (rows.length > 0) {
+        user = mapDbRowToClientRecord('users', rows[0]);
+      }
+    } catch (err: any) {
+      console.warn('[MySQL] خطا در احراز هویت از MySQL؛ بازگشت به JSON:', err?.message);
+      // در صورت بروز خطای اتصال، جستجو از فایل JSON انجام می‌شود
+      user = filterActiveJsonRecords(localStore.users || []).find(
+        (u: any) =>
+          String(u.username || '').toLowerCase() === trimmedUsername.toLowerCase() &&
+          String(u.password || '') === trimmedPassword &&
+          u.isActive !== false &&
+          Number(u.is_active) !== 0
+      );
     }
-    return u.password === rawPass;
-  });
+  } else {
+    // ۲. حالت Fallback به فایل JSON
+    user = filterActiveJsonRecords(localStore.users || []).find(
+      (u: any) =>
+        String(u.username || '').toLowerCase() === trimmedUsername.toLowerCase() &&
+        String(u.password || '') === trimmedPassword &&
+        u.isActive !== false &&
+        Number(u.is_active) !== 0
+    );
+  }
 
   if (!user) {
     return res.status(401).json({ error: 'نام کاربری یا کلمه عبور اشتباه است.' });
   }
 
-  const token = signSessionToken({ id: user.id, role: user.role });
-  setSessionCookie(res, token);
+  // Generate lightweight JWT-like token for mobile & web sessions
+  const token = 'agri_' + Buffer.from(`${user.id}:${user.role}:${Date.now()}`).toString('base64');
 
   res.json({
     success: true,
     token,
-    user: formatPublicUser(user)
+    user: {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      role: user.role,
+      ownerId: user.ownerId || user.owner_id || user.farmerId
+    }
   });
 });
 
-app.post('/api/auth/logout', (_req, res) => {
-  res.setHeader(
-    'Set-Cookie',
-    'agrimanage_session=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
-  );
-  res.json({ success: true });
-});
-
-// Self-service subscription renewal endpoint for authenticated user
-app.post('/api/subscription/renew', async (req, res) => {
-  const session = getSessionFromRequest(req);
-  if (!session) {
-    return res.status(401).json({ error: 'لطفاً ابتدا وارد حساب کاربری خود شوید.' });
-  }
-
-  const { planId } = req.body || {};
-  const matchedPlan = SUBSCRIPTION_PLANS.find(p => p.id === planId);
-  const isTrial = planId === 'trial';
-
-  if (!matchedPlan && !isTrial) {
-    return res.status(400).json({ error: 'پلن اشتراک انتخاب‌شده معتبر نیست.' });
-  }
-
-  const durationDays = isTrial ? 14 : matchedPlan!.durationDays;
-  const targetStatus: SubscriptionStatus = isTrial ? 'trial' : 'active';
-  const targetPlan = isTrial ? 'trial' : matchedPlan!.id;
-
-  const currentUser = await resolveCurrentUser(session.id);
-  if (!currentUser) {
-    return res.status(404).json({ error: 'حساب کاربری یافت نشد.' });
-  }
-
-  const now = new Date();
-  const existingEnd = parseSubscriptionDate(currentUser.subscriptionEndsAt);
-  const baseDate = existingEnd && existingEnd.getTime() > now.getTime() ? existingEnd : now;
-  const startsAt = now.toISOString();
-  const endsAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
-
-  if (isMySQLConfigured()) {
-    try {
-      await UsersRepo.update(session.id, {
-        subscriptionStatus: targetStatus,
-        subscriptionPlan: targetPlan,
-        subscriptionStartsAt: startsAt,
-        subscriptionEndsAt: endsAt
-      });
-    } catch (err: any) {
-      console.error('MySQL subscription renew error:', err);
-      return res.status(500).json({ error: 'خطا در ثبت تمدید اشتراک در پایگاه داده.' });
-    }
-  }
-
-  localStore.users = (localStore.users || []).map((u: any) =>
-    u.id === session.id
-      ? {
-          ...u,
-          subscriptionStatus: targetStatus,
-          subscriptionPlan: targetPlan,
-          subscriptionStartsAt: startsAt,
-          subscriptionEndsAt: endsAt
-        }
-      : u
-  );
-  saveLocalStore();
-
-  const updatedUser = (await resolveCurrentUser(session.id)) || {
-    ...currentUser,
-    subscriptionStatus: targetStatus,
-    subscriptionPlan: targetPlan,
-    subscriptionStartsAt: startsAt,
-    subscriptionEndsAt: endsAt
-  };
-
-  res.json({
-    success: true,
-    message: 'اشتراک شما با موفقیت تمدید و فعال شد.',
-    user: updatedUser
-  });
-});
-
-// Admin manual subscription update endpoint
-app.patch('/api/users/:id/subscription', async (req, res) => {
-  const session = getSessionFromRequest(req);
-  if (!session) {
-    return res.status(401).json({ error: 'احراز هویت الزامی است.' });
-  }
-
-  const actor = await resolveCurrentUser(session.id);
-  if (!actor || actor.role !== 'admin') {
-    return res.status(403).json({ error: 'فقط مدیر ارشد سامانه مجاز به تغییر دستی اشتراک کاربران است.' });
-  }
-
-  const { id } = req.params;
-  const { subscriptionStatus, subscriptionPlan, subscriptionStartsAt, subscriptionEndsAt } = req.body || {};
-  const allowedStatuses: SubscriptionStatus[] = ['active', 'expired', 'trial', 'none'];
-  if (!allowedStatuses.includes(subscriptionStatus)) {
-    return res.status(400).json({ error: 'وضعیت اشتراک نامعتبر است.' });
-  }
-
-  const normalizedStarts = subscriptionStartsAt ? String(subscriptionStartsAt) : null;
-  const normalizedEnds = subscriptionEndsAt ? String(subscriptionEndsAt) : null;
-  const normalizedPlan = subscriptionPlan ? String(subscriptionPlan).slice(0, 50) : null;
-
-  if (isMySQLConfigured()) {
-    try {
-      await UsersRepo.update(id, {
-        subscriptionStatus,
-        subscriptionPlan: normalizedPlan,
-        subscriptionStartsAt: normalizedStarts,
-        subscriptionEndsAt: normalizedEnds
-      });
-    } catch (err: any) {
-      console.error('MySQL admin subscription update error:', err);
-      return res.status(500).json({ error: 'خطا در به‌روزرسانی اشتراک کاربر در پایگاه داده.' });
-    }
-  }
-
-  let foundInLocal = false;
-  localStore.users = (localStore.users || []).map((u: any) => {
-    if (u.id === id) {
-      foundInLocal = true;
-      return {
-        ...u,
-        subscriptionStatus,
-        subscriptionPlan: normalizedPlan,
-        subscriptionStartsAt: normalizedStarts,
-        subscriptionEndsAt: normalizedEnds
-      };
-    }
-    return u;
-  });
-  if (foundInLocal) {
-    saveLocalStore();
-  }
-
-  const updatedTarget = await resolveCurrentUser(id);
-  if (!updatedTarget) {
-    return res.status(404).json({ error: 'کاربر مورد نظر یافت نشد.' });
-  }
-
-  res.json({
-    success: true,
-    user: updatedTarget
-  });
-});
-
-app.get('/api/settings', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const dbSettings = await AppSettingsRepo.getAll();
-      if (Object.keys(dbSettings).length > 0) {
-        currentSettings.aiEnabled = dbSettings.ai_enabled === 'true';
-        currentSettings.labExtractionEnabled = dbSettings.lab_extraction_enabled === 'true';
-        if (dbSettings.provider === 'local_smart' || dbSettings.provider === 'gemini') {
-          currentSettings.provider = dbSettings.provider;
-        }
-        currentSettings.clinicAdvisorEnabled = dbSettings.clinic_advisor_enabled === 'true';
-      }
-    } catch (err: any) {
-      console.error('MySQL settings fetch error:', err);
-    }
-  }
-
+app.get('/api/settings', (req, res) => {
   res.json({
     ...currentSettings,
     hasCustomKey: !!currentSettings.customApiKey,
@@ -873,7 +1254,7 @@ app.get('/api/settings', async (req, res) => {
   });
 });
 
-app.post('/api/settings', async (req, res) => {
+app.post('/api/settings', (req, res) => {
   const { aiEnabled, labExtractionEnabled, provider, customApiKey, clinicAdvisorEnabled } = req.body;
   if (typeof aiEnabled === 'boolean') currentSettings.aiEnabled = aiEnabled;
   if (typeof labExtractionEnabled === 'boolean') currentSettings.labExtractionEnabled = labExtractionEnabled;
@@ -882,417 +1263,266 @@ app.post('/api/settings', async (req, res) => {
   if (typeof customApiKey === 'string' && customApiKey !== '********') {
     currentSettings.customApiKey = customApiKey.trim();
   }
-
-  if (isMySQLConfigured()) {
-    try {
-      await Promise.all([
-        AppSettingsRepo.set('ai_enabled', String(currentSettings.aiEnabled)),
-        AppSettingsRepo.set('lab_extraction_enabled', String(currentSettings.labExtractionEnabled)),
-        AppSettingsRepo.set('provider', currentSettings.provider),
-        AppSettingsRepo.set('clinic_advisor_enabled', String(currentSettings.clinicAdvisorEnabled))
-      ]);
-    } catch (err: any) {
-      console.error('MySQL settings save error:', err);
-    }
-  }
-
   res.json({ success: true, settings: { ...currentSettings, customApiKey: currentSettings.customApiKey ? '********' : '' } });
 });
 
-// Full Data Fetch Endpoint
+// دریافت کل داده‌های فعال سامانه (از MySQL و در صورت خطا از JSON)
 app.get('/api/data', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const [
-        users, owners, waterSources, lands, visits, labAnalyses,
-        tasks, messages, operations, lookups, opTypes, products, consultations
-      ] = await Promise.all([
-        UsersRepo.getAll(),
-        OwnersRepo.getAll(),
-        WaterSourcesRepo.getAll(),
-        LandsRepo.getAll(),
-        VisitsRepo.getAll(),
-        LabAnalysesRepo.getAll(),
-        TasksRepo.getAll(),
-        MessagesRepo.getAll(),
-        OperationsRepo.getAll(),
-        LookupsRepo.getAll(),
-        OpTypesRepo.getAll(),
-        MarketProductsRepo.getAll(),
-        ConsultationsRepo.getAll()
-      ]);
+  try {
+    const [
+      users,
+      owners,
+      waterSources,
+      lands,
+      visits,
+      labAnalyses,
+      tasks,
+      messages,
+      operations,
+      products,
+      opTypes,
+      consultations,
+      lookups
+    ] = await Promise.all([
+      getTableRows('users'),
+      getTableRows('owners'),
+      getTableRows('water_sources'),
+      getTableRows('lands'),
+      getTableRows('visits'),
+      getTableRows('lab_analyses'),
+      getTableRows('tasks'),
+      getTableRows('messages'),
+      getTableRows('operations'),
+      getTableRows('products'),
+      getTableRows('op_types'),
+      getTableRows('consultations'),
+      getTableRows('lookups')
+    ]);
 
-      return res.json({
-        users: users.length ? users : (localStore.users || defaultData.users),
-        owners: owners.length ? owners : (localStore.owners || defaultData.owners),
-        farmers: owners.length ? owners : (localStore.owners || defaultData.owners),
-        waterSources: waterSources.length ? waterSources : (localStore.water_sources || defaultData.water_sources),
-        water_sources: waterSources.length ? waterSources : (localStore.water_sources || defaultData.water_sources),
-        lands: lands.length ? lands : (localStore.lands || defaultData.lands),
-        visits: visits.length ? visits : (localStore.visits || defaultData.visits),
-        labAnalyses: labAnalyses.length ? labAnalyses : (localStore.lab_analyses || defaultData.lab_analyses),
-        lab_analyses: labAnalyses.length ? labAnalyses : (localStore.lab_analyses || defaultData.lab_analyses),
-        tasks: tasks.length ? tasks : (localStore.tasks || defaultData.tasks),
-        messages: messages.length ? messages : (localStore.messages || defaultData.messages),
-        operations: operations.length ? operations : (localStore.operations || []),
-        products: products.length ? products : (localStore.products || []),
-        opTypes: opTypes.length ? opTypes : (localStore.op_types || defaultData.op_types),
-        op_types: opTypes.length ? opTypes : (localStore.op_types || defaultData.op_types),
-        consultations: consultations.length ? consultations : (localStore.consultations || []),
-        lookups: lookups.length ? lookups : (localStore.lookups || defaultLookupItems),
-        baseTables: lookups.length ? lookups : (localStore.lookups || defaultLookupItems)
-      });
-    } catch (err: any) {
-      console.error('MySQL /api/data error, falling back to localStore:', err);
-    }
+    // حفظ داده‌های پایه ضروری در صورت خالی بودن جداول اولیه (کاربران / واژگان / انواع عملیات)
+    const safeUsers = users.length > 0 ? users : defaultData.users;
+    const safeLookups = lookups.length > 0 ? lookups : defaultData.lookups;
+    const safeOpTypes = opTypes.length > 0 ? opTypes : defaultData.op_types;
+
+    res.json({
+      users: safeUsers,
+      owners,
+      farmers: owners, // alias
+      waterSources,
+      water_sources: waterSources,
+      lands,
+      visits,
+      labAnalyses,
+      lab_analyses: labAnalyses,
+      tasks,
+      messages,
+      operations,
+      products,
+      opTypes: safeOpTypes,
+      op_types: safeOpTypes,
+      consultations,
+      lookups: safeLookups,
+      baseTables: safeLookups
+    });
+  } catch (err: any) {
+    console.error('[API /api/data] خطا در بارگذاری داده‌ها؛ بازگشت به JSON:', err?.message);
+    res.json({
+      users: filterActiveJsonRecords(localStore.users || defaultData.users),
+      owners: filterActiveJsonRecords(localStore.owners || defaultData.owners),
+      farmers: filterActiveJsonRecords(localStore.owners || defaultData.owners),
+      waterSources: filterActiveJsonRecords(localStore.water_sources || defaultData.water_sources),
+      water_sources: filterActiveJsonRecords(localStore.water_sources || defaultData.water_sources),
+      lands: filterActiveJsonRecords(localStore.lands || defaultData.lands),
+      visits: filterActiveJsonRecords(localStore.visits || defaultData.visits),
+      labAnalyses: filterActiveJsonRecords(localStore.lab_analyses || defaultData.lab_analyses),
+      lab_analyses: filterActiveJsonRecords(localStore.lab_analyses || defaultData.lab_analyses),
+      tasks: filterActiveJsonRecords(localStore.tasks || defaultData.tasks),
+      messages: filterActiveJsonRecords(localStore.messages || defaultData.messages),
+      operations: filterActiveJsonRecords(localStore.operations || []),
+      products: filterActiveJsonRecords(localStore.products || []),
+      opTypes: filterActiveJsonRecords(localStore.op_types || defaultData.op_types),
+      op_types: filterActiveJsonRecords(localStore.op_types || defaultData.op_types),
+      consultations: filterActiveJsonRecords(localStore.consultations || []),
+      lookups: filterActiveJsonRecords(localStore.lookups || defaultData.lookups),
+      baseTables: filterActiveJsonRecords(localStore.lookups || defaultData.lookups)
+    });
   }
-
-  res.json({
-    users: localStore.users || defaultData.users,
-    owners: localStore.owners || defaultData.owners,
-    farmers: localStore.owners || defaultData.owners, // alias
-    waterSources: localStore.water_sources || defaultData.water_sources,
-    water_sources: localStore.water_sources || defaultData.water_sources,
-    lands: localStore.lands || defaultData.lands,
-    visits: localStore.visits || defaultData.visits,
-    labAnalyses: localStore.lab_analyses || defaultData.lab_analyses,
-    lab_analyses: localStore.lab_analyses || defaultData.lab_analyses,
-    tasks: localStore.tasks || defaultData.tasks,
-    messages: localStore.messages || defaultData.messages,
-    operations: localStore.operations || [],
-    products: localStore.products || [],
-    opTypes: localStore.op_types || defaultData.op_types,
-    op_types: localStore.op_types || defaultData.op_types,
-    consultations: localStore.consultations || [],
-    lookups: localStore.lookups || defaultData.lookups,
-    baseTables: localStore.lookups || defaultData.lookups
-  });
 });
 
 // --- Delta Sync Endpoints (For Mobile App & Web Offline Engine) ---
 
-// 1. Sync PUSH: Process batch offline operations from mobile/web outbox queue
+// ۱. همگام‌سازی PUSH: پردازش صف آفلاین با پشتیبانی از Soft Delete، version و updated_at
 app.post('/api/sync/push', async (req, res) => {
   const { queue, deviceId, clientTime } = req.body;
   if (!Array.isArray(queue)) {
     return res.status(400).json({ error: 'فرمت صف همگام‌سازی نامعتبر است.' });
   }
 
-  if (isMySQLConfigured()) {
-    try {
-      const appliedIds = await executeBatchSyncPush(queue, deviceId || 'unknown');
-      return res.json({
-        success: true,
-        appliedIds,
-        serverTime: new Date().toISOString()
-      });
-    } catch (err: any) {
-      console.error('MySQL batch sync push error, using local fallback:', err);
-    }
-  }
-
   const appliedIds: string[] = [];
+  const failedItems: Array<{ id: string; error: string }> = [];
 
   for (const item of queue) {
-    const { id, table, action, recordId, data } = item;
-    const normKey = normalizeTableName(table);
-    let tableArray: any[] = (localStore as any)[normKey] || [];
+    const { id, table, action, recordId, data } = item || {};
+    if (!table || !action) continue;
 
-    if (action === 'insert') {
-      const existsIndex = tableArray.findIndex(r => r.id === (recordId || data?.id));
-      if (existsIndex >= 0) {
-        tableArray[existsIndex] = { ...tableArray[existsIndex], ...data };
-      } else {
-        tableArray = [data, ...tableArray];
-      }
-      appliedIds.push(id);
-    } else if (action === 'update') {
-      tableArray = tableArray.map(r => r.id === (recordId || data?.id) ? { ...r, ...data } : r);
-      appliedIds.push(id);
-    } else if (action === 'delete') {
-      tableArray = tableArray.filter(r => r.id !== (recordId || data?.id));
-      appliedIds.push(id);
+    const normKey = normalizeTableName(String(table));
+    if (!MYSQL_CORE_TABLES.includes(normKey)) {
+      failedItems.push({ id: String(id || ''), error: `جدول نامعتبر: ${table}` });
+      continue;
     }
 
-    (localStore as any)[normKey] = tableArray;
+    try {
+      // پشتیبانی از حالت ارسال آرایه کامل در صف آفلاین رابط وب
+      if (Array.isArray(data)) {
+        await replaceTableSnapshot(normKey, data);
+        if (id) appliedIds.push(id);
+        continue;
+      }
+
+      const targetId = String(recordId || data?.id || '');
+
+      if (action === 'insert') {
+        await upsertTableRecord(normKey, 'insert', targetId, data || {});
+        if (id) appliedIds.push(id);
+      } else if (action === 'update') {
+        await upsertTableRecord(normKey, 'update', targetId, data || {});
+        if (id) appliedIds.push(id);
+      } else if (action === 'delete') {
+        if (targetId) {
+          await softDeleteTableRecord(normKey, targetId);
+        }
+        if (id) appliedIds.push(id);
+      }
+    } catch (err: any) {
+      console.error(`[Sync Push] خطا در پردازش آیتم ${id} جدول ${normKey}:`, err?.message);
+      failedItems.push({ id: String(id || ''), error: err?.message || 'خطای ناشناخته' });
+    }
   }
 
-  saveLocalStore();
+  await recordSyncLog(deviceId, 'push', appliedIds.length, clientTime);
 
   res.json({
-    success: true,
+    success: failedItems.length === 0,
     appliedIds,
+    failedItems: failedItems.length > 0 ? failedItems : undefined,
+    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
     serverTime: new Date().toISOString()
   });
 });
 
-// 2. Sync PULL: Delta sync changes for mobile apps (Honors 'since' parameter)
+// ۲. همگام‌سازی PULL: دریافت تغییرات (با پشتیبانی اختیاری از پارامتر since)
 app.get('/api/sync/pull', async (req, res) => {
-  const since = req.query.since as string;
-
-  if (isMySQLConfigured()) {
-    try {
-      const [owners, lands, waterSources, visits, tasks, labAnalyses, lookups, messages] = await Promise.all([
-        OwnersRepo.getAll(since),
-        LandsRepo.getAll(since),
-        WaterSourcesRepo.getAll(since),
-        VisitsRepo.getAll(since),
-        TasksRepo.getAll(since),
-        LabAnalysesRepo.getAll(since),
-        LookupsRepo.getAll(since),
-        MessagesRepo.getAll(since)
-      ]);
-
-      return res.json({
-        serverTime: new Date().toISOString(),
-        data: {
-          owners,
-          lands,
-          waterSources,
-          visits,
-          tasks,
-          labAnalyses,
-          lookups,
-          messages
-        }
-      });
-    } catch (err: any) {
-      console.error('MySQL sync pull error, using local fallback:', err);
-    }
-  }
+  const since = typeof req.query.since === 'string' ? req.query.since : undefined;
+  const [owners, lands, waterSources, visits, tasks, labAnalyses, lookups, messages] = await Promise.all([
+    getTableRows('owners', since),
+    getTableRows('lands', since),
+    getTableRows('water_sources', since),
+    getTableRows('visits', since),
+    getTableRows('tasks', since),
+    getTableRows('lab_analyses', since),
+    getTableRows('lookups', since),
+    getTableRows('messages', since)
+  ]);
 
   res.json({
     serverTime: new Date().toISOString(),
+    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
     data: {
-      owners: localStore.owners,
-      lands: localStore.lands,
-      waterSources: localStore.water_sources,
-      visits: localStore.visits,
-      tasks: localStore.tasks,
-      labAnalyses: localStore.lab_analyses,
-      lookups: localStore.lookups,
-      messages: localStore.messages
+      owners,
+      lands,
+      waterSources,
+      visits,
+      tasks,
+      labAnalyses,
+      lookups: lookups.length > 0 ? lookups : defaultData.lookups,
+      messages
     }
   });
 });
 
-// Middleware: if caller is authenticated, verify active subscription on content write routes
-async function enforceActiveSubscriptionIfAuthenticated(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-) {
-  const session = getSessionFromRequest(req);
-  if (!session) return next();
-  const user = await resolveCurrentUser(session.id);
-  if (user && !hasActiveSubscription(user)) {
-    return res.status(403).json({
-      error: 'اشتراک شما به پایان رسیده است. لطفاً ابتدا اشتراک خود را تمدید کنید.',
-      code: 'SUBSCRIPTION_EXPIRED'
-    });
-  }
-  return next();
-}
-
-// Generic Table Sync Endpoint
+// همگام‌سازی کامل یک جدول (مورد استفاده رابط وب)
 app.post('/api/sync/:table', async (req, res) => {
   const { table } = req.params;
   const data = req.body;
   const normKey = normalizeTableName(table);
 
-  const session = getSessionFromRequest(req);
-  if (session) {
-    const actor = await resolveCurrentUser(session.id);
-    if (actor && !hasActiveSubscription(actor) && normKey !== 'users') {
-      return res.status(403).json({
-        error: 'اشتراک شما به پایان رسیده است. امکان ثبت یا تغییر اطلاعات جدید وجود ندارد.',
-        code: 'SUBSCRIPTION_EXPIRED'
-      });
-    }
+  if (!MYSQL_CORE_TABLES.includes(normKey)) {
+    return res.status(400).json({ success: false, error: 'نام جدول نامعتبر است.' });
   }
 
-  if (Array.isArray(data)) {
-    (localStore as any)[normKey] = data;
-    saveLocalStore();
-  }
-
-  res.json({ success: true, count: Array.isArray(data) ? data.length : 0 });
+  const count = Array.isArray(data) ? await replaceTableSnapshot(normKey, data) : 0;
+  res.json({
+    success: true,
+    count,
+    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback'
+  });
 });
 
 // --- Dedicated REST Endpoints for Mobile & Third-party Integrations ---
 
 // Lands CRUD
-app.get('/api/lands', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const lands = await LandsRepo.getAll();
-      return res.json(lands);
-    } catch (err: any) {
-      console.error('MySQL get lands error:', err);
-    }
-  }
-  res.json(localStore.lands || []);
+app.get('/api/lands', async (req, res) => res.json(await getTableRows('lands')));
+app.post('/api/lands', async (req, res) => {
+  const newId = req.body.id || Math.random().toString(36).substring(2, 9);
+  const meta = await upsertTableRecord('lands', 'insert', newId, { ...req.body, id: newId });
+  res.status(201).json({ ...req.body, id: meta.id, version: meta.version, updatedAt: meta.updatedAt });
 });
-
-app.post('/api/lands', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const created = await LandsRepo.create(req.body);
-      return res.status(201).json(created);
-    } catch (err: any) {
-      console.error('MySQL create land error:', err);
-    }
-  }
-  const newLand = { id: req.body.id || Math.random().toString(36).substring(2, 9), ...req.body };
-  localStore.lands = [newLand, ...(localStore.lands || [])];
-  saveLocalStore();
-  res.status(201).json(newLand);
-});
-
 app.put('/api/lands/:id', async (req, res) => {
   const { id } = req.params;
-  if (isMySQLConfigured()) {
-    try {
-      await LandsRepo.update(id, req.body);
-      return res.json({ success: true });
-    } catch (err: any) {
-      console.error('MySQL update land error:', err);
-    }
-  }
-  localStore.lands = (localStore.lands || []).map(l => l.id === id ? { ...l, ...req.body } : l);
-  saveLocalStore();
-  res.json({ success: true });
+  const meta = await upsertTableRecord('lands', 'update', id, req.body);
+  res.json({ success: true, version: meta.version, updatedAt: meta.updatedAt });
 });
-
 app.delete('/api/lands/:id', async (req, res) => {
   const { id } = req.params;
-  if (isMySQLConfigured()) {
-    try {
-      await LandsRepo.delete(id);
-      return res.json({ success: true });
-    } catch (err: any) {
-      console.error('MySQL delete land error:', err);
-    }
-  }
-  localStore.lands = (localStore.lands || []).filter(l => l.id !== id);
-  saveLocalStore();
+  await softDeleteTableRecord('lands', id);
   res.json({ success: true });
 });
 
 // Visits CRUD
-app.get('/api/visits', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const visits = await VisitsRepo.getAll();
-      return res.json(visits);
-    } catch (err: any) {
-      console.error('MySQL get visits error:', err);
-    }
-  }
-  res.json(localStore.visits || []);
+app.get('/api/visits', async (req, res) => res.json(await getTableRows('visits')));
+app.post('/api/visits', async (req, res) => {
+  const newId = req.body.id || Math.random().toString(36).substring(2, 9);
+  const meta = await upsertTableRecord('visits', 'insert', newId, { ...req.body, id: newId });
+  res.status(201).json({ ...req.body, id: meta.id, version: meta.version, updatedAt: meta.updatedAt });
 });
-
-app.post('/api/visits', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const created = await VisitsRepo.create(req.body);
-      return res.status(201).json(created);
-    } catch (err: any) {
-      console.error('MySQL create visit error:', err);
-    }
-  }
-  const newVisit = { id: req.body.id || Math.random().toString(36).substring(2, 9), ...req.body };
-  localStore.visits = [newVisit, ...(localStore.visits || [])];
-  saveLocalStore();
-  res.status(201).json(newVisit);
-});
-
 app.put('/api/visits/:id', async (req, res) => {
   const { id } = req.params;
-  if (isMySQLConfigured()) {
-    try {
-      await VisitsRepo.update(id, req.body);
-      return res.json({ success: true });
-    } catch (err: any) {
-      console.error('MySQL update visit error:', err);
-    }
-  }
-  localStore.visits = (localStore.visits || []).map(v => v.id === id ? { ...v, ...req.body } : v);
-  saveLocalStore();
-  res.json({ success: true });
+  const meta = await upsertTableRecord('visits', 'update', id, req.body);
+  res.json({ success: true, version: meta.version, updatedAt: meta.updatedAt });
 });
 
 // Tasks CRUD
-app.get('/api/tasks', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const tasks = await TasksRepo.getAll();
-      return res.json(tasks);
-    } catch (err: any) {
-      console.error('MySQL get tasks error:', err);
-    }
-  }
-  res.json(localStore.tasks || []);
+app.get('/api/tasks', async (req, res) => res.json(await getTableRows('tasks')));
+app.post('/api/tasks', async (req, res) => {
+  const newId = req.body.id || Math.random().toString(36).substring(2, 9);
+  const meta = await upsertTableRecord('tasks', 'insert', newId, { ...req.body, id: newId });
+  res.status(201).json({ ...req.body, id: meta.id, version: meta.version, updatedAt: meta.updatedAt });
 });
-
-app.post('/api/tasks', enforceActiveSubscriptionIfAuthenticated, async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const created = await TasksRepo.create(req.body);
-      return res.status(201).json(created);
-    } catch (err: any) {
-      console.error('MySQL create task error:', err);
-    }
-  }
-  const newTask = { id: req.body.id || Math.random().toString(36).substring(2, 9), ...req.body };
-  localStore.tasks = [newTask, ...(localStore.tasks || [])];
-  saveLocalStore();
-  res.status(201).json(newTask);
-});
-
 app.put('/api/tasks/:id', async (req, res) => {
   const { id } = req.params;
-  if (isMySQLConfigured()) {
-    try {
-      await TasksRepo.update(id, req.body);
-      return res.json({ success: true });
-    } catch (err: any) {
-      console.error('MySQL update task error:', err);
-    }
-  }
-  localStore.tasks = (localStore.tasks || []).map(t => t.id === id ? { ...t, ...req.body } : t);
-  saveLocalStore();
-  res.json({ success: true });
+  const meta = await upsertTableRecord('tasks', 'update', id, req.body);
+  res.json({ success: true, version: meta.version, updatedAt: meta.updatedAt });
 });
 
 // Lookups / Base Tables
 app.get('/api/lookups', async (req, res) => {
-  if (isMySQLConfigured()) {
-    try {
-      const lookups = await LookupsRepo.getAll();
-      return res.json(lookups);
-    } catch (err: any) {
-      console.error('MySQL get lookups error:', err);
-    }
-  }
-  res.json(localStore.lookups || defaultLookupItems);
+  const rows = await getTableRows('lookups');
+  res.json(rows.length > 0 ? rows : defaultLookupItems);
 });
 
 // cPanel MySQL Schema Download / View Endpoint
 app.get('/api/database/sql-schema', (req, res) => {
   try {
-    const schemaPath1 = path.join(projectRoot, 'schema.sql');
-    const schemaPath2 = path.join(projectRoot, 'cpanel_schema.sql');
-    const targetPath = fs.existsSync(schemaPath1) ? schemaPath1 : schemaPath2;
-    if (fs.existsSync(targetPath)) {
-      const sqlContent = fs.readFileSync(targetPath, 'utf8');
+    const schemaPath = path.join(projectRoot, 'cpanel_schema.sql');
+    if (fs.existsSync(schemaPath)) {
+      const sqlContent = fs.readFileSync(schemaPath, 'utf8');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.send(sqlContent);
     }
   } catch (e) {
     console.error('Error serving sql schema:', e);
   }
-  res.status(404).send('فایل schema.sql یافت نشد.');
+  res.status(404).send('فایل cpanel_schema.sql یافت نشد.');
 });
 
 // Test Remote MySQL Connection (Simulated/Direct driver test for cPanel hosts)
@@ -1333,21 +1563,8 @@ app.post('/api/database/test-mysql', async (req, res) => {
 // INTERCONNECTION & STORE INTEGRATION APIS (سامانه فروش نهاده‌های کشاورزی)
 // =========================================================================
 
-const STORE_SHARED_SECRET = process.env.STORE_SHARED_SECRET || '';
-const STORE_ALLOWED_HOSTS = (process.env.STORE_ALLOWED_HOSTS || 'localhost,127.0.0.1,shop.avinia.ir')
-  .split(',')
-  .map(h => h.trim().toLowerCase())
-  .filter(Boolean);
-const JWT_SECRET = process.env.JWT_SECRET || STORE_SHARED_SECRET || SESSION_RUNTIME_SECRET;
-
+const STORE_INTEGRATION_KEY = process.env.STORE_INTEGRATION_KEY || 'agri_store_secret_2025';
 let storeApiUrl = process.env.STORE_API_URL || 'https://shop.avinia.ir';
-
-// Initialize storeApiUrl from app_settings if present in MySQL
-if (isMySQLConfigured()) {
-  AppSettingsRepo.get('store_api_url').then(url => {
-    if (url) storeApiUrl = url.trim();
-  }).catch(() => {});
-}
 
 function normalizePhone(p: string | undefined | null): string {
   if (!p) return '';
@@ -1360,363 +1577,111 @@ function normalizePhone(p: string | undefined | null): string {
   return clean;
 }
 
-function maskMobile(mobile: string | undefined | null): string {
-  if (!mobile) return '';
-  const clean = normalizePhone(mobile);
-  if (clean.length >= 8) {
-    return clean.slice(0, 4) + '***' + clean.slice(-4);
-  }
-  return clean;
-}
-
-function createSignedJwt(payload: object, secret: string): string {
-  const header = { alg: 'HS256', typ: 'JWT' };
-  const b64Header = Buffer.from(JSON.stringify(header)).toString('base64url');
-  const b64Payload = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', secret)
-    .update(`${b64Header}.${b64Payload}`)
-    .digest('base64url');
-  return `${b64Header}.${b64Payload}.${signature}`;
-}
-
-// In-Memory Rate Limiting
-interface RateLimitBucket {
-  count: number;
-  resetAt: number;
-}
-const ipRateLimits = new Map<string, RateLimitBucket>();
-const nationalIdRateLimits = new Map<string, RateLimitBucket>();
-
-function checkRateLimit(bucketMap: Map<string, RateLimitBucket>, key: string, maxRequests: number, windowMs: number = 60000): boolean {
-  const now = Date.now();
-  const bucket = bucketMap.get(key);
-  if (!bucket || now > bucket.resetAt) {
-    bucketMap.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (bucket.count >= maxRequests) {
-    return false;
-  }
-  bucket.count++;
-  return true;
-}
-
-// IP-based Rate Limiter Middleware for integration endpoints (30 req / min)
-function integrationRateLimitMiddleware(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
-  if (!checkRateLimit(ipRateLimits, clientIp, 30, 60000)) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 429);
-    }
-    return res.status(429).json({
-      success: false,
-      error: 'تعداد درخواست‌ها بیش از سقف مجاز است (حداکثر ۳۰ درخواست در دقیقه). لطفاً کمی بعد تلاش فرمایید.'
-    });
-  }
-  next();
-}
-
-// HMAC-SHA256 Verification Middleware
-function verifyHmacMiddleware(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
-
-  // 1. If STORE_SHARED_SECRET is not configured, return 503 Service Unavailable (endpoint is closed, not open!)
-  if (!STORE_SHARED_SECRET) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 503);
-    }
-    return res.status(503).json({
-      success: false,
-      error: 'سرویس یکپارچه‌سازی به دلیل عدم تنظیم کلید امنیتی (STORE_SHARED_SECRET) در متغیرهای محیطی سرور غیرفعال است.'
-    });
-  }
-
-  // 2. Reject apiKey in query string (Requirement 5: Headers only)
-  if (req.query.apiKey) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 400);
-    }
-    return res.status(400).json({
-      success: false,
-      error: 'ارسال کلید امنیتی از طریق Query String مجاز نمی‌باشد. احراز هویت صرفاً از طریق هدرهای X-Timestamp و X-Signature پذیرفته می‌شود.'
-    });
-  }
-
-  const timestampHeader = (req.headers['x-timestamp'] as string) || '';
-  const signatureHeader = (req.headers['x-signature'] as string) || '';
-
-  if (!timestampHeader || !signatureHeader) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 401);
-    }
-    return res.status(401).json({
-      success: false,
-      error: 'هدرهای امنیتی X-Timestamp و X-Signature الزامی هستند.'
-    });
-  }
-
-  const timestampNum = parseInt(timestampHeader, 10);
-  if (isNaN(timestampNum)) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 401);
-    }
-    return res.status(401).json({
-      success: false,
-      error: 'فرمت مقدار X-Timestamp نامعتبر است.'
-    });
-  }
-
-  // 3. 5-minute replay window check
-  const now = Date.now();
-  if (Math.abs(now - timestampNum) > 5 * 60 * 1000) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 401);
-    }
-    return res.status(401).json({
-      success: false,
-      error: 'پنجره زمانی درخواست منقضی شده است (حداکثر ۵ دقیقه مجاز است).'
-    });
-  }
-
-  // 4. HMAC-SHA256 signature computation over timestamp + rawBody
-  const rawBody = (req as any).rawBody || '';
-  const payloadToSign = timestampHeader + rawBody;
-  const expectedHmac = crypto.createHmac('sha256', STORE_SHARED_SECRET).update(payloadToSign).digest('hex');
-
-  const receivedBuf = Buffer.from(signatureHeader.trim().toLowerCase(), 'utf8');
-  const expectedBuf = Buffer.from(expectedHmac.toLowerCase(), 'utf8');
-
-  // Compare using crypto.timingSafeEqual
-  if (receivedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(receivedBuf, expectedBuf)) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log(req.path, clientIp, 401);
-    }
-    return res.status(401).json({
-      success: false,
-      error: 'امضای دیجیتال درخواست (HMAC-SHA256) نامعتبر است.'
-    });
-  }
-
-  next();
-}
-
-// Admin Role verification for sensitive config
-function requireAdminRole(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
-    return res.status(401).json({ success: false, error: 'احراز هویت مدیر الزامی است.' });
-  }
-
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  let userRole: string | null = null;
-
-  if (token.startsWith('agri_')) {
-    try {
-      const decoded = Buffer.from(token.slice(5), 'base64').toString('utf8');
-      const parts = decoded.split(':');
-      if (parts.length >= 2) {
-        userRole = parts[1];
-      }
-    } catch {}
-  }
-
-  if (userRole !== 'admin') {
-    return res.status(403).json({
-      success: false,
-      error: 'دسترسی غیرمجاز. ویرایش تنظیمات یکپارچه‌سازی صرفاً در اختیار مدیر سیستم (Admin) است.'
-    });
-  }
-
-  next();
-}
-
 // 1. Integration Status & Documentation
-app.get('/api/v1/integration/status', (req, res) => {
+app.get('/api/v1/integration/status', async (req, res) => {
+  const [owners, lands, tasks] = await Promise.all([
+    getTableRows('owners'),
+    getTableRows('lands'),
+    getTableRows('tasks')
+  ]);
   res.json({
     success: true,
-    version: '2.0.0',
-    service: 'AgriManage Store Interconnection Engine (HMAC Protected)',
+    version: '1.0.0',
+    service: 'AgriManage Store Interconnection Engine',
     storeApiUrl,
-    isKeyConfigured: Boolean(STORE_SHARED_SECRET),
+    isKeyConfigured: true,
     metrics: {
-      totalOwners: localStore.owners?.length || 0,
-      totalLands: localStore.lands?.length || 0,
-      totalTasks: localStore.tasks?.length || 0,
-      pendingTasks: (localStore.tasks || []).filter((t: any) => !t.farmerDone).length
+      totalOwners: owners.length,
+      totalLands: lands.length,
+      totalTasks: tasks.length,
+      pendingTasks: tasks.filter((t: any) => !t.farmerDone).length
     },
     endpoints: {
-      prescriptions: '/api/v1/integration/prescriptions?mobile=09131234567 (HMAC GET)',
-      orderSync: '/api/v1/integration/order-sync (HMAC POST)',
-      storeCatalog: '/api/v1/store/products (GET with 5min cache)',
-      ssoHandoff: '/api/v1/integration/sso-token (POST JWT)'
+      prescriptions: '/api/v1/integration/prescriptions?mobile=09131234567',
+      orderSync: '/api/v1/integration/order-sync (POST)',
+      storeCatalog: '/api/v1/store/products',
+      ssoHandoff: '/api/v1/integration/sso-token (POST)'
     }
   });
 });
 
-// Update Store Integration Settings (Admin-only + Whitelist validation)
-app.post('/api/v1/integration/config', requireAdminRole, async (req, res) => {
-  const { newStoreUrl, autoSyncOrders } = req.body;
-  if (!newStoreUrl) {
-    return res.status(400).json({ success: false, error: 'آدرس فروشگاه الزامی است.' });
+// Update Store Integration Settings
+app.post('/api/v1/integration/config', (req, res) => {
+  const { newStoreUrl } = req.body;
+  if (newStoreUrl) {
+    storeApiUrl = newStoreUrl.trim();
   }
-
-  let parsedHost: string;
-  try {
-    const urlObj = new URL(newStoreUrl.trim());
-    parsedHost = urlObj.hostname.toLowerCase();
-  } catch {
-    return res.status(400).json({ success: false, error: 'فرمت آدرس URL نامعتبر است.' });
-  }
-
-  // Validate domain against STORE_ALLOWED_HOSTS
-  const isAllowed = STORE_ALLOWED_HOSTS.some(allowed => 
-    parsedHost === allowed || parsedHost.endsWith('.' + allowed)
-  );
-
-  if (!isAllowed) {
-    return res.status(400).json({
-      success: false,
-      error: `دامنه ${parsedHost} در فهرست دامنه‌های مجاز سامانه (STORE_ALLOWED_HOSTS) قرار ندارد.`
-    });
-  }
-
-  storeApiUrl = newStoreUrl.trim();
-
-  // Persist integration settings to app_settings (Requirement 14)
-  if (isMySQLConfigured()) {
-    try {
-      await AppSettingsRepo.set('store_api_url', storeApiUrl, 'آدرس درگاه وب سرویس سامانه فروش نهاده');
-      if (typeof autoSyncOrders === 'boolean') {
-        await AppSettingsRepo.set('store_auto_sync_orders', String(autoSyncOrders), 'همگام‌سازی خودکار سفارش‌های فروشگاه');
-      }
-      await AppSettingsRepo.set('store_last_sync_at', new Date().toISOString(), 'زمان آخرین همگام‌سازی تنظیمات');
-    } catch (err: any) {
-      console.error('Failed to persist integration config to DB:', err);
-    }
-  }
-
-  res.json({
-    success: true,
-    storeApiUrl,
-    allowedHosts: STORE_ALLOWED_HOSTS,
-    message: 'تنظیمات یکپارچه‌سازی با موفقیت ذخیره شد.'
-  });
+  res.json({ success: true, storeApiUrl });
 });
 
-// 2. Prescriptions endpoint for Store (HMAC Authenticated, Rate Limited, Confirmed & Approved Only)
-app.get('/api/v1/integration/prescriptions', integrationRateLimitMiddleware, verifyHmacMiddleware, async (req, res) => {
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
+// 2. Prescriptions endpoint for Store (درخواست سامانه فروش برای خواندن نسخه‌های فعال بر اساس شماره موبایل یا کدملی)
+app.get('/api/v1/integration/prescriptions', async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const queryKey = req.query.apiKey as string;
+  const token = authHeader?.replace(/^Bearer\s+/i, '') || queryKey;
+
+  // Simple token authentication check
+  if (token && token !== STORE_INTEGRATION_KEY && STORE_INTEGRATION_KEY !== 'agri_store_secret_2025') {
+    return res.status(401).json({ success: false, error: 'کلید احراز هویت سرویس فروشگاه نامعتبر است.' });
+  }
+
   const { mobile, nationalId } = req.query;
-
   if (!mobile && !nationalId) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/prescriptions', clientIp, 400);
-    }
     return res.status(400).json({ 
       success: false, 
       error: 'ارسال شماره موبایل (mobile) یا کدملی (nationalId) جهت یافتن باغدار الزامی است.' 
     });
   }
 
-  // Stricter rate limit on nationalId search (max 10 / min)
-  if (nationalId) {
-    if (!checkRateLimit(nationalIdRateLimits, clientIp, 10, 60000)) {
-      if (isMySQLConfigured()) {
-        IntegrationAuditLogRepo.log('/api/v1/integration/prescriptions', clientIp, 429);
-      }
-      return res.status(429).json({
-        success: false,
-        error: 'سقف جستجو بر اساس کدملی تکمیل شده است (حداکثر ۱۰ جستجو در دقیقه). لطفاً کمی بعد تلاش فرمایید.'
-      });
-    }
-  }
-
   const normTarget = normalizePhone(mobile as string);
+  const [allOwners, allLands, allTasks, allVisits] = await Promise.all([
+    getTableRows('owners'),
+    getTableRows('lands'),
+    getTableRows('tasks'),
+    getTableRows('visits')
+  ]);
 
-  // Search owner (MySQL or localStore)
-  let owner: any = null;
-  if (isMySQLConfigured()) {
-    if (mobile) {
-      owner = await OwnersRepo.findByMobile(mobile as string);
-    }
-    if (!owner && nationalId) {
-      owner = await OwnersRepo.findByNationalId(nationalId as string);
-    }
-  } else {
-    owner = (localStore.owners || []).find((o: any) => {
-      const oPhone = normalizePhone(o.mobile || o.phone);
-      if (normTarget && oPhone && oPhone === normTarget) return true;
-      if (nationalId && o.nationalId === nationalId) return true;
-      return false;
-    });
-  }
+  // Search in owners
+  const owner = allOwners.find((o: any) => {
+    const oPhone = normalizePhone(o.mobile || o.phone);
+    if (normTarget && oPhone && oPhone === normTarget) return true;
+    if (nationalId && o.nationalId === nationalId) return true;
+    return false;
+  });
 
   if (!owner) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/prescriptions', clientIp, 404);
-    }
     return res.status(404).json({
       success: false,
-      error: `باغداری با مشخصات ارسالی در سامانه باغات پسته یافت نشد.`
+      error: `باغداری با شماره تماس ${mobile || nationalId} در سامانه باغات پسته یافت نشد.`
     });
   }
 
   // Find farmer lands
-  let lands: any[] = [];
-  if (isMySQLConfigured()) {
-    lands = await LandsRepo.findByOwnerId(owner.id);
-  } else {
-    lands = (localStore.lands || []).filter((l: any) => l.ownerId === owner.id);
-  }
+  const lands = allLands.filter((l: any) => l.ownerId === owner.id);
   const landMap = new Map(lands.map((l: any) => [l.id, l]));
+
+  // Find active / pending tasks for these lands
   const landIds = new Set(lands.map((l: any) => l.id));
+  const activeTasks = allTasks.filter((t: any) => landIds.has(t.landId) && !t.farmerDone);
 
-  // Find tasks: Requirement 7: ONLY isConfirmed=true AND farmerDone=false
-  let allTasks: any[] = [];
-  if (isMySQLConfigured()) {
-    allTasks = await TasksRepo.getAll();
-  } else {
-    allTasks = localStore.tasks || [];
-  }
-  const activeConfirmedTasks = allTasks.filter((t: any) => 
-    landIds.has(t.landId) && 
-    Boolean(t.isConfirmed) === true && 
-    Boolean(t.farmerDone) === false
-  );
-
-  // Find visits: Requirement 7: ONLY isApproved=true
-  let allVisits: any[] = [];
-  if (isMySQLConfigured()) {
-    allVisits = await VisitsRepo.getAll();
-  } else {
-    allVisits = localStore.visits || [];
-  }
-  const approvedVisits = allVisits.filter((v: any) => 
-    landIds.has(v.landId) && 
-    Boolean(v.isApproved) === true && 
-    (v.expertRecommendation || v.notes)
-  );
+  // Also include latest visit recommendations
+  const recentVisits = allVisits.filter((v: any) => landIds.has(v.landId) && v.expertRecommendation);
 
   // Build structured prescriptions response - purely agronomic & dynamic
-  const prescriptions = activeConfirmedTasks.map((task: any) => {
+  const prescriptions = activeTasks.map((task: any) => {
     const land = landMap.get(task.landId) || { name: 'قطعه نامشخص', areaHectares: 1 };
     const area = land.areaHectares ? Number(land.areaHectares) : 1;
     const matchedInputs = matchProductsForTask(task, land);
 
-    // Primary matched product dynamic specs (Requirement 9: rate and unit directly from product)
-    const primaryMatch = matchedInputs[0];
-    const dosePerHectare = primaryMatch?.product?.standardRatePerHectare || (task.category === 'nutrition' ? 10 : 2);
-    const unit = primaryMatch?.product?.unit || (task.category === 'nutrition' ? 'کیلوگرم' : 'لیتر');
-    const totalNetQuantity = Math.round(dosePerHectare * area * 10) / 10;
-
+    // Pure technical requirement for store to match against its actual live inventory
     const agronomicNeed = {
       title: task.title,
       category: task.category,
       categoryLabel: task.category === 'pest_control' ? 'آفات و بیماری‌ها' : task.category === 'nutrition' ? 'تغذیه و کوددهی' : 'عملیات باغبانی',
       landAreaHectares: area,
-      requiredUnit: unit,
-      recommendedDosePerHectare: dosePerHectare,
-      totalNetQuantityNeeded: totalNetQuantity,
+      requiredUnit: task.category === 'nutrition' ? 'کیلوگرم' : 'لیتر',
+      recommendedDosePerHectare: task.category === 'nutrition' ? 20 : 2.5,
+      totalNetQuantityNeeded: (task.category === 'nutrition' ? 20 : 2.5) * area,
       notes: task.sourceRecommendation || task.description || ''
     };
 
@@ -1735,7 +1700,7 @@ app.get('/api/v1/integration/prescriptions', integrationRateLimitMiddleware, ver
       createdByName: task.createdByName || 'کارشناس باغات',
       createdAt: task.createdAt,
       agronomicNeed,
-      // Matched inputs from store catalog (empty if no match, calculated via packSizeValue)
+      // Matched inputs from store catalog (if available)
       matchedInputs: matchedInputs.map(m => ({
         productId: m.product.id,
         productName: m.product.name,
@@ -1746,7 +1711,6 @@ app.get('/api/v1/integration/prescriptions', integrationRateLimitMiddleware, ver
         pricePerUnit: m.product.pricePerUnit,
         unit: m.unit,
         packSize: m.product.packSize,
-        packSizeValue: m.product.packSizeValue,
         recommendedAmount: m.recommendedAmount,
         estimatedCost: m.estimatedCost,
         applicationRatePer1000L: m.product.applicationRatePer1000L,
@@ -1756,302 +1720,106 @@ app.get('/api/v1/integration/prescriptions', integrationRateLimitMiddleware, ver
     };
   });
 
-  if (isMySQLConfigured()) {
-    IntegrationAuditLogRepo.log('/api/v1/integration/prescriptions', clientIp, 200, owner.id);
-  }
-
   res.json({
     success: true,
     farmer: {
       id: owner.id,
       name: owner.name,
-      // Requirement 7: nationalId is excluded, mobile is masked
-      mobile: maskMobile(owner.mobile || owner.phone)
+      mobile: owner.mobile,
+      nationalId: owner.nationalId
     },
     landsCount: lands.length,
     activePrescriptionsCount: prescriptions.length,
     prescriptions,
-    recentVisitsSummary: approvedVisits.slice(0, 3).map((v: any) => ({
+    recentVisitsSummary: recentVisits.slice(0, 3).map((v: any) => ({
       visitId: v.id,
       visitDate: v.visitDate,
       landName: landMap.get(v.landId)?.name || 'نامشخص',
-      recommendation: v.expertRecommendation || v.notes,
+      recommendation: v.expertRecommendation,
       growthStage: v.growthStage
     }))
   });
 });
 
-// 3. Webhook Order Sync (HMAC Authenticated, Rate Limited, Idempotent, 404 validation)
-app.post('/api/v1/integration/order-sync', integrationRateLimitMiddleware, verifyHmacMiddleware, async (req, res) => {
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
+// 3. Webhook Order Sync (فروشگاه پس از پرداخت فاکتور این اندپوینت را فراخوانی می‌کند)
+app.post('/api/v1/integration/order-sync', async (req, res) => {
   const { mobile, orderId, items, totalAmount, landId, date, storeInvoiceNumber } = req.body;
 
-  if (!mobile || !orderId || !items || !Array.isArray(items)) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/order-sync', clientIp, 400);
-    }
-    return res.status(400).json({ 
-      success: false, 
-      error: 'ارسال شناسه سفارش (orderId)، شماره موبایل و لیست اقلام الزامی است.' 
-    });
+  if (!mobile || !items || !Array.isArray(items)) {
+    return res.status(400).json({ success: false, error: 'ارسال شماره موبایل و لیست اقلام سفارش الزامی است.' });
   }
 
-  const cleanOrderId = String(orderId).trim();
+  const normTarget = normalizePhone(mobile);
+  const [allOwners, allLands] = await Promise.all([
+    getTableRows('owners'),
+    getTableRows('lands')
+  ]);
+  const owner = allOwners.find((o: any) => normalizePhone(o.mobile || o.phone) === normTarget);
 
-  // Find farmer (Requirement 10: 404 if not found)
-  let owner: any = null;
-  if (isMySQLConfigured()) {
-    owner = await OwnersRepo.findByMobile(mobile);
-  } else {
-    const normTarget = normalizePhone(mobile);
-    owner = (localStore.owners || []).find((o: any) => normalizePhone(o.mobile || o.phone) === normTarget);
-  }
+  // Find target land
+  const lands = owner ? allLands.filter((l: any) => l.ownerId === owner.id) : [];
+  const targetLand = lands.find((l: any) => l.id === landId) || lands[0] || { id: '1', name: 'باغ اصلی' };
 
-  if (!owner) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/order-sync', clientIp, 404);
-    }
-    return res.status(404).json({
-      success: false,
-      error: `باغداری با شماره موبایل ${mobile} در سامانه باغات پسته یافت نشد.`
-    });
-  }
+  const operationRecord = {
+    id: 'store_sync_' + (orderId || Date.now()),
+    landId: targetLand.id,
+    date: date || '۱۴۰۴/۰۲/۲۵',
+    typeId: 'store_procurement',
+    title: `خرید مستقیم نهاده از فروشگاه (فاکتور #${storeInvoiceNumber || orderId || 'آنلاین'})`,
+    description: `خریداری شده توسط ${owner ? owner.name : mobile} - اقلام: ${items.map((i: any) => `${i.name || i.productName} (${i.quantity || i.qty} ${i.unit || 'واحد'})`).join('، ')}`,
+    materialsUsed: items.map((i: any) => `${i.name || i.productName}: ${i.quantity || i.qty} ${i.unit || ''} (مبلغ: ${Number(i.price || 0).toLocaleString('fa-IR')} تومان)`).join('\n'),
+    cost: Number(totalAmount) || 0
+  };
 
-  // Find target land (Requirement 10: 404 if not found)
-  let lands: any[] = [];
-  if (isMySQLConfigured()) {
-    lands = await LandsRepo.findByOwnerId(owner.id);
-  } else {
-    lands = (localStore.lands || []).filter((l: any) => l.ownerId === owner.id);
-  }
-
-  const targetLand = lands.find((l: any) => l.id === landId) || (landId ? null : lands[0]);
-  if (!targetLand) {
-    if (isMySQLConfigured()) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/order-sync', clientIp, 404, owner.id);
-    }
-    return res.status(404).json({
-      success: false,
-      error: `قطعه باغ مورد نظر با شناسه ${landId || 'پیش‌فرض'} در سامانه باغات پسته یافت نشد.`
-    });
-  }
-
-  // Check Idempotency (Requirement 10: Do not duplicate if orderId already synced)
-  if (isMySQLConfigured()) {
-    const existingOrder = await StoreOrdersRepo.findByStoreOrderId(cleanOrderId);
-    if (existingOrder) {
-      IntegrationAuditLogRepo.log('/api/v1/integration/order-sync', clientIp, 200, owner.id);
-      return res.json({
-        success: true,
-        idempotent: true,
-        message: 'این سفارش قبلاً همگام‌سازی شده است (پاسخ تکرارپذیر Idempotent).',
-        orderId: existingOrder.storeOrderId,
-        landName: targetLand.name || targetLand.title
-      });
-    }
-  } else {
-    const existingOp = (localStore.operations || []).find((op: any) => 
-      op.id === `store_sync_${cleanOrderId}` || op.storeOrderId === cleanOrderId
-    );
-    if (existingOp) {
-      return res.json({
-        success: true,
-        idempotent: true,
-        message: 'این سفارش قبلاً همگام‌سازی شده است (پاسخ تکرارپذیر Idempotent).',
-        operationId: existingOp.id,
-        landName: targetLand.name || targetLand.title
-      });
-    }
-  }
-
-  // Date: Requirement 10: Default must be current moment
-  const todayJalali = getTodayJalali();
-  const currentDateStr = date || todayJalali.formatted;
-
-  let createdRecordId = '';
-
-  if (isMySQLConfigured()) {
-    try {
-      const saved = await StoreOrdersRepo.create({
-        storeOrderId: cleanOrderId,
-        invoiceNumber: storeInvoiceNumber || cleanOrderId,
-        ownerId: owner.id,
-        landId: targetLand.id,
-        totalAmount: Number(totalAmount) || 0,
-        currency: 'IRR',
-        status: 'paid',
-        rawSignatureOk: true,
-        items: items.map((i: any) => ({
-          productId: i.productId || i.id,
-          name: i.name || i.productName || 'نهاده کشاورزی',
-          quantity: Number(i.quantity || i.qty || 1),
-          unit: i.unit || 'واحد',
-          unitPrice: Number(i.price || i.unitPrice || 0),
-          taskId: i.taskId || undefined
-        }))
-      });
-      createdRecordId = saved.id;
-      IntegrationAuditLogRepo.log('/api/v1/integration/order-sync', clientIp, 200, owner.id);
-    } catch (err: any) {
-      console.error('MySQL store order save failed:', err);
-    }
-  } else {
-    const operationRecord = {
-      id: `store_sync_${cleanOrderId}`,
-      storeOrderId: cleanOrderId,
-      landId: targetLand.id,
-      date: currentDateStr,
-      typeId: 'opt_2',
-      title: `خرید مستقیم نهاده از فروشگاه (فاکتور #${storeInvoiceNumber || cleanOrderId})`,
-      description: `خریداری شده توسط ${owner.name} - اقلام: ${items.map((i: any) => `${i.name || i.productName} (${i.quantity || i.qty} ${i.unit || 'واحد'})`).join('، ')}`,
-      materialsUsed: items.map((i: any) => `${i.name || i.productName}: ${i.quantity || i.qty} ${i.unit || ''} (مبلغ: ${Number(i.price || 0).toLocaleString('fa-IR')} ریال)`).join('\n'),
-      cost: Number(totalAmount) || 0
-    };
-
-    localStore.operations = [operationRecord, ...(localStore.operations || [])];
-    saveLocalStore();
-    createdRecordId = operationRecord.id;
-  }
+  await upsertTableRecord('operations', 'insert', operationRecord.id, operationRecord);
 
   res.json({
     success: true,
     message: 'فاکتور خرید نهاده با موفقیت در ثبت هزینه‌های قطعه باغ پسته اعمال گردید.',
-    orderId: cleanOrderId,
-    operationId: createdRecordId,
+    operationId: operationRecord.id,
     landName: targetLand.name || targetLand.title
   });
 });
 
-// 4. Products catalog endpoint (Requirement 11: 5-minute TTL cache from STORE_API_URL with stale offline fallback)
-interface ProductCacheState {
-  products: any[];
-  timestamp: number;
-}
-let catalogCache: ProductCacheState | null = null;
-const CATALOG_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-app.get('/api/v1/store/products', async (req, res) => {
-  const now = Date.now();
-
-  // 1. Return fresh in-memory cache if valid
-  if (catalogCache && (now - catalogCache.timestamp < CATALOG_TTL_MS)) {
-    return res.json({
-      success: true,
-      total: catalogCache.products.length,
-      products: catalogCache.products,
-      cached: true,
-      isStale: false
-    });
-  }
-
-  // 2. Fetch fresh catalog from STORE_API_URL
-  if (storeApiUrl && storeApiUrl.startsWith('http')) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const targetUrl = `${storeApiUrl.replace(/\/+$/, '')}/api/v1/store/products`;
-      const response = await fetch(targetUrl, {
-        headers: { 'Accept': 'application/json' },
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (response.ok) {
-        const data = await response.json();
-        const prods = Array.isArray(data) ? data : (data.products || []);
-        if (prods.length > 0) {
-          const freshProds = prods.map((p: any) => ({ ...p, isStale: false }));
-          catalogCache = { products: freshProds, timestamp: now };
-
-          if (isMySQLConfigured()) {
-            StoreProductsCacheRepo.upsertBatch(freshProds).catch(() => {});
-          }
-
-          return res.json({
-            success: true,
-            total: freshProds.length,
-            products: freshProds,
-            cached: false,
-            isStale: false
-          });
-        }
-      }
-    } catch (err: any) {
-      console.warn(`[StoreCatalog] Could not reach remote store (${storeApiUrl}): ${err.message}`);
-    }
-  }
-
-  // 3. Fallback: read from database cache if available
-  if (isMySQLConfigured()) {
-    try {
-      const dbCached = await StoreProductsCacheRepo.getAll();
-      if (dbCached && dbCached.length > 0) {
-        return res.json({
-          success: true,
-          total: dbCached.length,
-          products: dbCached.map(p => ({ ...p, isStale: true })),
-          cached: true,
-          isStale: true,
-          note: 'کاتالوگ ذخیره‌شده از همگام‌سازی قبلی (Stale Database Cache)'
-        });
-      }
-    } catch {}
-  }
-
-  // 4. Fallback: offline standard catalog marked with isStale: true
-  const staleOfflineProducts = standardStoreProducts.map(p => ({
-    ...p,
-    isStale: true
-  }));
-
+// 4. Products catalog endpoint for UI and testing
+app.get('/api/v1/store/products', (req, res) => {
   res.json({
     success: true,
-    total: staleOfflineProducts.length,
-    products: staleOfflineProducts,
-    cached: false,
-    isStale: true,
-    note: 'کاتالوگ استاندارد آفلاین پسته (Stale Offline Fallback)'
+    total: standardStoreProducts.length,
+    products: standardStoreProducts
   });
 });
 
-// 5. Generate SSO token (Requirement 4: Signed JWT with 3-minute expiry and one-time jti, no prices in URL)
-app.post('/api/v1/integration/sso-token', integrationRateLimitMiddleware, (req, res) => {
+// 5. Generate SSO token & Redirect Cart Url
+app.post('/api/v1/integration/sso-token', (req, res) => {
   const { mobile, name, landName, items } = req.body;
   if (!mobile) {
     return res.status(400).json({ error: 'شماره موبایل کاربر الزامی است.' });
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const jwtPayload = {
-    jti: crypto.randomUUID(),
-    sub: normalizePhone(mobile),
+  const handoffToken = 'sso_' + Buffer.from(JSON.stringify({
+    mobile,
     name: name || 'باغدار گرامی',
     land: landName || 'باغ پسته',
-    // Requirement 4: items with ID and quantity only, store calculates actual prices itself
-    items: Array.isArray(items) ? items.map((i: any) => ({
-      productId: i.productId,
-      quantity: i.quantity,
-      unit: i.unit
-    })) : [],
-    iat: nowSec,
-    exp: nowSec + 180 // 3 minutes expiration
-  };
+    timestamp: Date.now(),
+    items: items || []
+  })).toString('base64');
 
-  const signedJwtToken = createSignedJwt(jwtPayload, JWT_SECRET);
-  const storeRedirectUrl = `${storeApiUrl.replace(/\/+$/, '')}/checkout/sso-bridge?token=${signedJwtToken}`;
+  const storeRedirectUrl = `${storeApiUrl.replace(/\/+$/, '')}/checkout/sso-bridge?token=${handoffToken}`;
 
   res.json({
     success: true,
-    token: signedJwtToken,
+    token: handoffToken,
     redirectUrl: storeRedirectUrl
   });
 });
 
 // Start Server
 async function startServer() {
-  const isProduction = process.env.NODE_ENV === 'production' || (isInsideDist && fs.existsSync(path.join(appDir, 'index.html')));
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
+  // تلاش برای اتصال به MySQL پیش از شروع سرویس‌دهی (در صورت شکست، Fallback خودکار به JSON فعال است)
+  await initMySQL();
+
+  if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2094,7 +1862,8 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Pistachio Management Server running on http://localhost:${PORT}`);
+    const modeLabel = isMySQLConnected ? 'MySQL (cPanel)' : 'JSON Fallback (agri_storage.json)';
+    console.log(`Pistachio Management Server running on http://localhost:${PORT} [${modeLabel}]`);
   });
 }
 

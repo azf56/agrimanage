@@ -34,7 +34,8 @@ import {
   RotateCw, 
   MapPin, 
   CheckCircle2, 
-  Clock
+  Clock,
+  ArrowUpRight
 } from 'lucide-react';
 import { Land, Visit, Task } from '../types';
 
@@ -43,13 +44,17 @@ interface JalaliWeatherCalendarProps {
   visits?: Visit[];
   tasks?: Task[];
   onSelectDate?: (jalaliStr: string) => void;
+  mode?: 'full' | 'forecastOnly';
+  onOpenFullWeather?: () => void;
 }
 
 export const JalaliWeatherCalendar: React.FC<JalaliWeatherCalendarProps> = ({
   lands = [],
   visits = [],
   tasks = [],
-  onSelectDate
+  onSelectDate,
+  mode = 'full',
+  onOpenFullWeather
 }) => {
   const today = getTodayJalali();
   const [viewYear, setViewYear] = useState<number>(today.year);
@@ -152,6 +157,146 @@ export const JalaliWeatherCalendar: React.FC<JalaliWeatherCalendarProps> = ({
     const dayTasks = tasks.filter(t => t.dueDate === formatted || t.createdAt?.includes(formatted));
     return { visits: dayVisits, tasks: dayTasks };
   };
+
+  // حالت خلاصه مخصوص داشبورد: فقط کارت پیش‌بینی ۱۶ روزه
+  if (mode === 'forecastOnly') {
+    return (
+      <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <CloudSun className="w-4 h-4 text-emerald-700 shrink-0" />
+            <h4 className="font-black text-gray-800 text-xs sm:text-sm truncate">
+              پیش‌بینی ۱۶ روزه اقلیم باغات ({selectedLocation.name})
+            </h4>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 text-xs">
+              <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+              <select
+                value={`${selectedLocation.lat},${selectedLocation.lng}`}
+                onChange={(e) => {
+                  const [lat, lng] = e.target.value.split(',').map(Number);
+                  const foundPreset = PRESET_PISTACHIO_REGIONS.find(p => p.lat === lat && p.lng === lng);
+                  const foundLand = lands.find(l => Number(l.latitude) === lat && Number(l.longitude) === lng);
+                  const name = foundLand ? `باغ: ${foundLand.name || foundLand.title}` : (foundPreset?.name || 'موقعیت انتخابی');
+                  setSelectedLocation({ lat, lng, name });
+                }}
+                className="bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-800 rounded-lg px-2.5 py-1 font-bold outline-none text-xs focus:ring-1 focus:ring-emerald-700 cursor-pointer max-w-[190px]"
+              >
+                <optgroup label="باغات ثبت شده">
+                  {lands.filter(l => l.latitude && l.longitude).map(l => (
+                    <option key={l.id} value={`${l.latitude},${l.longitude}`}>
+                      {l.name || l.title}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="ایستگاه‌های اصلی اقلیم پسته">
+                  {PRESET_PISTACHIO_REGIONS.map((region, idx) => (
+                    <option key={idx} value={`${region.lat},${region.lng}`}>
+                      {region.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => loadWeather(selectedLocation.lat, selectedLocation.lng, selectedLocation.name)}
+              disabled={loadingWeather}
+              className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-gray-100 rounded-lg transition"
+              title="بروزرسانی پیش‌بینی"
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${loadingWeather ? 'animate-spin' : ''}`} />
+            </button>
+
+            {onOpenFullWeather && (
+              <button
+                type="button"
+                onClick={onOpenFullWeather}
+                className="text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:underline flex items-center gap-1 whitespace-nowrap"
+              >
+                <span>تقویم و هواشناسی کامل</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loadingWeather ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-gray-400 font-bold">
+            <RotateCw className="w-4 h-4 animate-spin text-emerald-700" />
+            <span>در حال دریافت پیش‌بینی ۱۶ روزه...</span>
+          </div>
+        ) : weatherData?.daily && weatherData.daily.length > 0 ? (
+          <>
+            <div className="flex gap-2.5 overflow-x-auto pb-2 custom-scrollbar">
+              {weatherData.daily.map((item, idx) => {
+                const isSelected = selectedForecast?.date === item.date;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedForecast(item)}
+                    className={`min-w-[110px] p-3 rounded-xl border transition text-center flex flex-col items-center gap-1.5 ${
+                      isSelected
+                        ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
+                        : 'border-gray-100 hover:border-gray-300 bg-gray-50/50 hover:bg-white'
+                    }`}
+                  >
+                    <span className="text-xs font-bold text-gray-700 tabular-nums">{item.jalaliDateStr}</span>
+                    {renderWeatherIcon(item.weatherIconType, "w-5 h-5")}
+
+                    <div className="text-xs font-bold text-gray-900 font-mono tabular-nums">
+                      {toPersianNumbers(item.tempMax)}° / {toPersianNumbers(item.tempMin)}°
+                    </div>
+
+                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                      item.sprayingCondition.status === 'optimal'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : item.sprayingCondition.status === 'moderate'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}>
+                      {item.sprayingCondition.label.split(' ')[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedForecast && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100 text-[11px] text-gray-600">
+                <div className="flex flex-wrap items-center gap-2 font-bold">
+                  <span className="text-gray-900 font-mono tabular-nums">{selectedForecast.jalaliDateStr}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{selectedForecast.weatherDescription}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">باد تا {toPersianNumbers(selectedForecast.windSpeedMax)} km/h</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">بارش {toPersianNumbers(selectedForecast.precipitationProbability)}%</span>
+                </div>
+                <span className={`font-bold ${
+                  selectedForecast.sprayingCondition.status === 'optimal'
+                    ? 'text-emerald-700'
+                    : selectedForecast.sprayingCondition.status === 'moderate'
+                    ? 'text-amber-700'
+                    : 'text-rose-700'
+                }`}>
+                  محلول‌پاشی: {selectedForecast.sprayingCondition.label}
+                </span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="py-6 text-center text-xs text-gray-400">
+            اطلاعات پیش‌بینی ۱۶ روزه در دسترس نیست.
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -564,13 +709,13 @@ export const JalaliWeatherCalendar: React.FC<JalaliWeatherCalendarProps> = ({
 
       </div>
 
-      {/* 4. 14-Day Horizontal Forecast Strip (Subdued & Clean) */}
+      {/* 4. 16-Day Horizontal Forecast Strip (Subdued & Clean) */}
       {weatherData?.daily && weatherData.daily.length > 0 && (
         <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-xs space-y-3">
           <div className="flex justify-between items-center">
             <h4 className="font-black text-gray-800 text-xs flex items-center gap-2">
               <CloudSun className="w-4 h-4 text-emerald-700" />
-              <span>پیش‌بینی ۱۴ روزه اقلیم باغات ({selectedLocation.name})</span>
+              <span>پیش‌بینی ۱۶ روزه اقلیم باغات ({selectedLocation.name})</span>
             </h4>
             <span className="text-[11px] text-gray-400 font-medium">برای انتخاب کلیک کنید</span>
           </div>

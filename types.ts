@@ -133,6 +133,17 @@ export interface WaterSource {
   longitude?: string | number;
 }
 
+export interface LandPriorHistory {
+  lastYearCropStatus?: string; // سال بار (ON) | سال استراحت (OFF) | نامشخص
+  averageDryYieldKgPerHa?: string; // میانگین عملکرد پسته خشک در هکتار (کیلوگرم)
+  chronicIssues?: string[]; // سابقه آفات، بیماری‌ها و تنش‌های مزمن
+  nutritionHistory?: string; // سابقه کوددهی و چالکود قبلی
+  sprayingHistory?: string; // سابقه سمپاشی و مبارزه قبلی
+  agronomyHistory?: string; // سابقه هرس، پیوند، شخم و تنش آبی
+  generalNotes?: string; // توضیحات تکمیلی باغدار در بدو ثبت‌نام
+  recordedAt?: string; // تاریخ ثبت سابقه اولیه
+}
+
 export interface Land {
   id: string;
   name: string; // or title
@@ -152,6 +163,7 @@ export interface Land {
   googleMapUrl?: string;
   location?: string;
   cropType?: string;
+  priorHistory?: LandPriorHistory; // سابقه قبلی باغ در بدو ثبت‌نام
 }
 
 export interface Visit {
