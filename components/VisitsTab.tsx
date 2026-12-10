@@ -4,7 +4,7 @@ import {
   ClipboardCheck, Plus, Search, Edit2, Trash2, CheckCircle2, Clock, AlertTriangle, 
   Bug, ShieldAlert, Eye, X, Filter, FileText, Check, Sparkles, FlaskConical, Sprout, Tag,
   Sun, CloudSun, Cloud, CloudRain, Wind, Thermometer, Droplets, RefreshCw, ShieldCheck,
-  ArrowRight, CheckCheck
+  ArrowRight, CheckCheck, Camera, Loader2, ChevronDown
 } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { getTodayJalali, toPersianNumbers, jalaliToISODate, parseJalaliString } from '../jalaliDate';
@@ -49,6 +49,28 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
 
   const [isFetchingWeather, setIsFetchingWeather] = useState(false);
   const [weatherFetchSuccess, setWeatherFetchSuccess] = useState(false);
+
+  // وضعیت‌های دستیار هوش مصنوعی اختیاری برای پیشنهاد توصیه کارشناسی
+  const [showAiPanel, setShowAiPanel] = useState(false);
+  const [aiExtraSymptoms, setAiExtraSymptoms] = useState('');
+  const [aiSymptomImage, setAiSymptomImage] = useState<{ name: string; data: string; type: string } | null>(null);
+  const [isGeneratingAiRec, setIsGeneratingAiRec] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSuggestion, setAiSuggestion] = useState<{
+    diagnosisSummary: string;
+    recommendationText: string;
+    suggestedCategory: 'pest_control' | 'nutrition' | 'agronomy';
+    suggestedNextVisitDays: number;
+    warnings: string[];
+  } | null>(null);
+
+  const resetAiState = () => {
+    setShowAiPanel(false);
+    setAiExtraSymptoms('');
+    setAiSymptomImage(null);
+    setAiError(null);
+    setAiSuggestion(null);
+  };
 
   const PEST_SEVERITY_OPTIONS = [
     'بدون آلودگی (سالم)',
@@ -188,6 +210,78 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
     }
   };
 
+  const handleAiImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setAiError('لطفاً یک فایل تصویری معتبر (JPG، PNG یا WebP) انتخاب کنید.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setAiError('حجم تصویر نباید بیشتر از ۱۰ مگابایت باشد.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAiSymptomImage({
+        name: file.name,
+        data: String(reader.result || ''),
+        type: file.type
+      });
+      setAiError(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleGenerateAiRecommendation = async () => {
+    setIsGeneratingAiRec(true);
+    setAiError(null);
+    try {
+      const selLand = lands.find(l => l.id === form.landId);
+      const response = await fetch('/api/ai/visit-recommendation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          land: selLand
+            ? {
+                name: selLand.name || selLand.title,
+                areaHectares: selLand.areaHectares || selLand.area,
+                pistachioRootstock: selLand.pistachioRootstock,
+                plantingYear: selLand.plantingYear,
+                irrigationSystem: selLand.irrigationSystem,
+                irrigationPeriod: selLand.irrigationPeriod,
+                priorHistory: selLand.priorHistory
+              }
+            : undefined,
+          visitData: form,
+          extraSymptoms: aiExtraSymptoms,
+          availablePesticides: pesticideItems.map(p => p.title),
+          availableFertilizers: fertilizerItems.map(f => f.title),
+          imageData: aiSymptomImage?.data,
+          imageMimeType: aiSymptomImage?.type
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setAiError(data?.error || 'خطا در دریافت پیشنهاد هوش مصنوعی.');
+        return;
+      }
+
+      setAiSuggestion({
+        diagnosisSummary: data.diagnosisSummary || '',
+        recommendationText: data.recommendationText || '',
+        suggestedCategory: data.suggestedCategory || 'pest_control',
+        suggestedNextVisitDays: data.suggestedNextVisitDays || 14,
+        warnings: Array.isArray(data.warnings) ? data.warnings : []
+      });
+    } catch {
+      setAiError('امکان برقراری ارتباط با سرور برای دریافت پیشنهاد هوش مصنوعی وجود ندارد.');
+    } finally {
+      setIsGeneratingAiRec(false);
+    }
+  };
+
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
     return l ? (l.name || l.title) : 'نامشخص';
@@ -296,6 +390,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
             <button
               onClick={() => {
                 setEditingVisit(null);
+                resetAiState();
                 setForm({
                   ...defaultFormValues,
                   landId: lands[0]?.id || '',
@@ -394,6 +489,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                         <button
                           onClick={() => {
                             setEditingVisit(visit);
+                            resetAiState();
                             setForm(visit);
                             setShowModal(true);
                           }}
@@ -1434,14 +1530,207 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
 
               {/* بخش ۵: توصیه کارشناسی و تکمیلی */}
               <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80 space-y-4">
-                <div className="flex items-center gap-2 pb-2 border-b border-gray-200/60">
-                  <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
-                    <FileText className="w-4 h-4" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-200/60">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <h4 className="text-xs font-black text-gray-900">
+                      توصیه تخصصی کارشناس و اقدامات
+                    </h4>
                   </div>
-                  <h4 className="text-xs font-black text-gray-900">
-                    توصیه تخصصی کارشناس و اقدامات
-                  </h4>
+
+                  {/* دکمه اختیاری فعال‌سازی دستیار هوش مصنوعی */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAiPanel(prev => !prev)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black border transition flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      showAiPanel
+                        ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                        : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>دستیار هوش مصنوعی (اختیاری)</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAiPanel ? 'rotate-180' : ''}`} />
+                  </button>
                 </div>
+
+                {/* پنل اختیاری تحلیل علائم و تولید پیشنهاد با هوش مصنوعی */}
+                {showAiPanel && (
+                  <div className="bg-white rounded-2xl border border-emerald-200/90 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-black text-emerald-950">
+                          تولید پیش‌نویس توصیه بر اساس علائم ثبت‌شده در این فرم
+                        </p>
+                        <p className="text-[11px] text-gray-500 font-bold mt-0.5">
+                          همه آفات، بیماری‌ها، مرحله رشدی و شرایط جوی فرم بالا به صورت خودکار بررسی می‌شوند؛ می‌توانید نشانه تکمیلی یا عکس برگ هم اضافه کنید.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="md:col-span-2">
+                        <label className="text-[11px] font-black text-gray-700 mb-1 block">
+                          نشانه‌ها و مشاهدات تکمیلی در باغ (اختیاری)
+                        </label>
+                        <textarea
+                          rows={2}
+                          placeholder="مثال: زردی بین رگبرگ برگ‌های جوان در بخش غربی، وجود عسلک روی خوشه‌ها یا ریزش گل..."
+                          className="w-full p-2.5 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                          value={aiExtraSymptoms}
+                          onChange={e => setAiExtraSymptoms(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="flex flex-col justify-between">
+                        <label className="text-[11px] font-black text-gray-700 mb-1 block">
+                          تصویر علائم برگ/درخت (اختیاری)
+                        </label>
+                        {aiSymptomImage ? (
+                          <div className="flex items-center justify-between gap-2 p-2 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <img
+                                src={aiSymptomImage.data}
+                                alt="تصویر علائم باغ"
+                                className="w-10 h-10 rounded-lg object-cover border border-emerald-200 shrink-0"
+                              />
+                              <span className="text-[11px] font-bold text-emerald-900 truncate">
+                                {aiSymptomImage.name}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setAiSymptomImage(null)}
+                              className="p-1 text-gray-500 hover:text-rose-600 rounded-lg shrink-0"
+                              title="حذف تصویر"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="h-[62px] border border-dashed border-gray-300 hover:border-emerald-500 bg-gray-50 hover:bg-emerald-50/40 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-gray-600 cursor-pointer transition px-3 text-center">
+                            <Camera className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span>انتخاب عکس برگ یا خوشه</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={handleAiImageSelect}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-gray-500 font-bold">
+                        متن پیشنهادی قبل از درج در کادر توصیه نمایش داده می‌شود و کاملاً قابل ویرایش است.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleGenerateAiRecommendation}
+                        disabled={isGeneratingAiRec}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-black transition flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                      >
+                        {isGeneratingAiRec ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>در حال تحلیل علائم...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>پیشنهاد توصیه با هوش مصنوعی</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {aiError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+                        <span>{aiError}</span>
+                        <button type="button" onClick={() => setAiError(null)} className="p-1 hover:bg-rose-100 rounded-lg">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {aiSuggestion && (
+                      <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2.5 text-xs">
+                        {aiSuggestion.diagnosisSummary && (
+                          <div>
+                            <span className="font-black text-emerald-950 block mb-0.5">خلاصه تحلیل علائم:</span>
+                            <p className="text-gray-800 font-bold leading-relaxed">{aiSuggestion.diagnosisSummary}</p>
+                          </div>
+                        )}
+
+                        {aiSuggestion.warnings.length > 0 && (
+                          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-1">
+                            <span className="font-black text-amber-900 flex items-center gap-1 text-[11px]">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                              نکات احتیاطی:
+                            </span>
+                            <ul className="list-disc pr-4 text-[11px] font-bold text-amber-900 space-y-0.5">
+                              {aiSuggestion.warnings.map((w, idx) => (
+                                <li key={idx}>{w}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        <div className="bg-white p-3 rounded-xl border border-emerald-200/80">
+                          <span className="font-black text-emerald-900 block mb-1 text-[11px]">
+                            پیش‌نویس توصیه پیشنهادی (فاصله پیشنهادی بازدید بعدی: {toPersianNumbers(aiSuggestion.suggestedNextVisitDays)} روز):
+                          </span>
+                          <p className="text-gray-800 font-bold whitespace-pre-line leading-relaxed">
+                            {aiSuggestion.recommendationText}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForm(prev => ({
+                                ...prev,
+                                expertRecommendation: aiSuggestion.recommendationText
+                              }));
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition flex items-center gap-1.5"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>جایگزینی در متن توصیه</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForm(prev => ({
+                                ...prev,
+                                expertRecommendation: prev.expertRecommendation?.trim()
+                                  ? `${prev.expertRecommendation.trim()}\n\n${aiSuggestion.recommendationText}`
+                                  : aiSuggestion.recommendationText
+                              }));
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-black transition"
+                          >
+                            افزودن به انتهای توصیه
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setAiSuggestion(null)}
+                            className="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition mr-auto"
+                          >
+                            بستن پیشنهاد
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 
                 <div>
                   <div className="flex justify-between items-center mb-1">

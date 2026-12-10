@@ -10,6 +10,12 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { defaultLookupItems } from './defaultLookups';
 import { standardStoreProducts, matchProductsForTask } from './storeCatalogService';
+import {
+  generateVisitRecommendation,
+  extractLabSheetFromDocument,
+  interpretLabValues,
+  formatGeminiError
+} from './aiService';
 
 dotenv.config();
 
@@ -1812,6 +1818,86 @@ app.post('/api/v1/integration/sso-token', (req, res) => {
     token: handoffToken,
     redirectUrl: storeRedirectUrl
   });
+});
+
+// ============================================================================
+// بخش دستیار هوش مصنوعی اختیاری (Server-Side Gemini API)
+// ============================================================================
+
+// ۱. پیشنهاد توصیه تخصصی کارشناسی در بخش بازدیدها بر اساس علائم باغ
+app.post('/api/ai/visit-recommendation', async (req, res) => {
+  try {
+    const {
+      land,
+      visitData,
+      extraSymptoms,
+      availablePesticides,
+      availableFertilizers,
+      imageData,
+      imageMimeType
+    } = req.body || {};
+
+    if (!visitData || typeof visitData !== 'object') {
+      return res.status(400).json({ error: 'اطلاعات فرم بازدید ارسال نشده است.' });
+    }
+
+    const result = await generateVisitRecommendation({
+      land,
+      visitData,
+      extraSymptoms,
+      availablePesticides,
+      availableFertilizers,
+      imageData,
+      imageMimeType
+    });
+
+    res.json({ success: true, ...result });
+  } catch (error: any) {
+    console.error('[AI Visit Recommendation Error]:', error?.message || error);
+    const { status, message } = formatGeminiError(error);
+    res.status(status).json({ error: message });
+  }
+});
+
+// ۲. استخراج خودکار فیلدهای آزمایش خاک و برگ از تصویر یا PDF برگه آزمایشگاه
+app.post('/api/ai/extract-lab-sheet', async (req, res) => {
+  try {
+    const { fileData, mimeType, fileName, soilTextureOptions, landInfo } = req.body || {};
+    if (!fileData || typeof fileData !== 'string') {
+      return res.status(400).json({ error: 'لطفاً فایل تصویر یا PDF برگه آزمایش را انتخاب کنید.' });
+    }
+
+    const result = await extractLabSheetFromDocument({
+      fileData,
+      mimeType,
+      fileName,
+      soilTextureOptions,
+      landInfo
+    });
+
+    res.json({ success: true, ...result });
+  } catch (error: any) {
+    console.error('[AI Extract Lab Sheet Error]:', error?.message || error);
+    const { status, message } = formatGeminiError(error);
+    res.status(status).json({ error: message });
+  }
+});
+
+// ۳. تولید تفسیر و توصیه کودی از روی مقادیر آزمایش خاک و برگ
+app.post('/api/ai/interpret-lab', async (req, res) => {
+  try {
+    const { values, landInfo } = req.body || {};
+    if (!values || typeof values !== 'object') {
+      return res.status(400).json({ error: 'مقادیر آزمایش ارسال نشده است.' });
+    }
+
+    const result = await interpretLabValues({ values, landInfo });
+    res.json({ success: true, ...result });
+  } catch (error: any) {
+    console.error('[AI Interpret Lab Error]:', error?.message || error);
+    const { status, message } = formatGeminiError(error);
+    res.status(status).json({ error: message });
+  }
 });
 
 // Start Server

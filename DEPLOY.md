@@ -11,7 +11,7 @@
 با هر بار **Push** روی برنچ **`main`**، ورک‌فلو `.github/workflows/deploy.yml` به صورت خودکار اجرا می‌شود:
 1. کد پروژه دریافت و با **Node.js 22** آماده می‌شود (`npm install --no-audit --no-fund`).
 2. بیلد نهایی تولید می‌شود (`npm run build`) و فایل `.htaccess` (در صورت وجود) داخل `dist` کپی می‌گردد.
-3. محتویات `./dist/` از طریق FTP مستقیماً به مسیر **`/repositories/agrimanage/dist/`** روی سرور آپلود می‌شود.
+3. محتویات `./dist/` از طریق FTP به مسیر **`/dist/`** (نسبت به ریشه اکانت FTP که روی `/home/mjzgukzg/repositories/agrimanage` تنظیم شده) آپلود می‌شود تا خروجی دقیقاً در **`/home/mjzgukzg/repositories/agrimanage/dist/`** قرار گیرد.
 
 > **نکته اجرای سرور با خروجی `dist`:**
 > بیلد سرور (`dist/server.cjs`) همه وابستگی‌های اجرایی بک‌اند (از جمله `bcryptjs`، `express`، `mysql2`، `cors`، `dotenv` و `@supabase/supabase-js`) را داخل خود باندل می‌کند و فقط `vite` (مربوط به محیط توسعه) external مانده است. بنابراین با آپلود پوشه `dist` از طریق FTP دیگر نیازی به اجرای دستی `npm install` روی سرور نیست و برای اعمال نسخه جدید کافی است در صورت نیاز سرویس Node.js را ری‌استارت کنید (`touch tmp/restart.txt`).
@@ -22,7 +22,7 @@
 | نام Secret | توضیح |
 |---|---|
 | `CPANEL_FTP_SERVER` | آدرس سرور FTP هاست (مثلاً `ftp.avinia.ir` یا IP سرور) |
-| `CPANEL_FTP_USERNAME` | نام کاربری اکانت FTP متصل به ریشه اکانت سی‌پنل |
+| `CPANEL_FTP_USERNAME` | نام کاربری اکانت FTP متصل به مسیر `/home/mjzgukzg/repositories/agrimanage` |
 | `CPANEL_FTP_PASSWORD` | رمز عبور اکانت FTP |
 
 ---

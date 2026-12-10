@@ -1,8 +1,27 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { LabAnalysis, Land, Owner, User, LookupItem } from '../types';
-import { FlaskConical, Plus, Search, Edit2, Trash2, FileSpreadsheet, Eye, X, Check, FileText, Layers, Sprout } from 'lucide-react';
+import {
+  FlaskConical,
+  Plus,
+  Search,
+  Edit2,
+  Trash2,
+  FileSpreadsheet,
+  Eye,
+  X,
+  Check,
+  FileText,
+  Layers,
+  Sprout,
+  Sparkles,
+  Upload,
+  Loader2,
+  ChevronDown,
+  CheckCircle2,
+  AlertTriangle
+} from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
-import { getTodayJalali } from '../jalaliDate';
+import { getTodayJalali, toPersianNumbers } from '../jalaliDate';
 
 interface AnalysesTabProps {
   labAnalyses: LabAnalysis[];
@@ -77,6 +96,22 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
     createEmptyAnalysisForm('')
   );
 
+  // وضعیت‌های دستیار هوش مصنوعی اختیاری برای استخراج برگه آزمایش و تفسیر کودی
+  const [showLabAiPanel, setShowLabAiPanel] = useState(false);
+  const [uploadedSheet, setUploadedSheet] = useState<{ name: string; data: string; type: string } | null>(null);
+  const [overwriteExistingFields, setOverwriteExistingFields] = useState(true);
+  const [isExtractingSheet, setIsExtractingSheet] = useState(false);
+  const [isGeneratingInterpretation, setIsGeneratingInterpretation] = useState(false);
+  const [labAiError, setLabAiError] = useState<string | null>(null);
+  const [labAiSuccess, setLabAiSuccess] = useState<{ count: number; notes?: string } | null>(null);
+
+  const resetLabAiState = () => {
+    setShowLabAiPanel(false);
+    setUploadedSheet(null);
+    setLabAiError(null);
+    setLabAiSuccess(null);
+  };
+
   useEffect(() => {
     if (!externalCreateTrigger || user?.role === 'farmer') return;
     const validLandId =
@@ -86,10 +121,169 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
         ? scopedLands[0].id
         : '';
     setEditingAnalysis(null);
+    resetLabAiState();
     setForm(createEmptyAnalysisForm(validLandId));
     setShowModal(true);
     onExternalCreateHandled?.();
   }, [externalCreateTrigger?.nonce]);
+
+  const handleLabSheetFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isImg = file.type.startsWith('image/');
+    if (!isPdf && !isImg) {
+      setLabAiError('فرمت مجاز برای برگه آزمایش: تصویر (JPG، PNG، WebP) یا فایل PDF است.');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setLabAiError('حجم فایل برگه آزمایش نباید بیشتر از ۱۲ مگابایت باشد.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const sheetObj = {
+        name: file.name,
+        data: String(reader.result || ''),
+        type: file.type || (isPdf ? 'application/pdf' : 'image/jpeg')
+      };
+      setUploadedSheet(sheetObj);
+      setForm(prev => ({ ...prev, attachment: sheetObj }));
+      setLabAiError(null);
+      setLabAiSuccess(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleExtractFromLabSheet = async () => {
+    const targetFile = uploadedSheet || form.attachment;
+    if (!targetFile?.data) {
+      setLabAiError('لطفاً ابتدا تصویر یا PDF برگه آزمایش را بارگذاری کنید.');
+      return;
+    }
+
+    setIsExtractingSheet(true);
+    setLabAiError(null);
+    setLabAiSuccess(null);
+
+    try {
+      const selLand = scopedLands.find(l => l.id === form.landId);
+      const response = await fetch('/api/ai/extract-lab-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileData: targetFile.data,
+          mimeType: targetFile.type,
+          fileName: targetFile.name,
+          soilTextureOptions: soilTextureItems.map(st => st.title),
+          landInfo: selLand
+            ? {
+                name: selLand.name || selLand.title,
+                pistachioRootstock: selLand.pistachioRootstock,
+                irrigationSystem: selLand.irrigationSystem
+              }
+            : undefined
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setLabAiError(data?.error || 'خطا در استخراج اطلاعات از برگه آزمایش.');
+        return;
+      }
+
+      const pickVal = (currentVal: any, extractedVal?: string) => {
+        if (!extractedVal) return currentVal;
+        if (overwriteExistingFields || !String(currentVal ?? '').trim()) {
+          return extractedVal;
+        }
+        return currentVal;
+      };
+
+      setForm(prev => ({
+        ...prev,
+        analysisDate: data.analysisDate && (overwriteExistingFields || !prev.analysisDate) ? data.analysisDate : prev.analysisDate,
+        soilEc: pickVal(prev.soilEc, data.soilEc),
+        soilPh: pickVal(prev.soilPh, data.soilPh),
+        soilTexture: pickVal(prev.soilTexture, data.soilTexture),
+        soilTnv: pickVal(prev.soilTnv, data.soilTnv),
+        soilOc: pickVal(prev.soilOc, data.soilOc),
+        soilSar: pickVal(prev.soilSar, data.soilSar),
+        leafN: pickVal(prev.leafN, data.leafN),
+        leafP: pickVal(prev.leafP, data.leafP),
+        leafRefK: pickVal(prev.leafRefK, data.leafRefK),
+        leafFe: pickVal(prev.leafFe, data.leafFe),
+        leafZn: pickVal(prev.leafZn, data.leafZn),
+        leafB: pickVal(prev.leafB, data.leafB),
+        leafInterpretation: pickVal(prev.leafInterpretation, data.leafInterpretation),
+        attachment: targetFile
+      }));
+
+      setLabAiSuccess({
+        count: Number(data.extractedFieldsCount) || 0,
+        notes: data.confidenceNotes || ''
+      });
+    } catch {
+      setLabAiError('امکان برقراری ارتباط با سرور برای تحلیل برگه آزمایش وجود ندارد.');
+    } finally {
+      setIsExtractingSheet(false);
+    }
+  };
+
+  const handleGenerateAiInterpretation = async () => {
+    const hasAnyValue = [
+      form.soilEc,
+      form.soilPh,
+      form.soilTnv,
+      form.soilOc,
+      form.soilSar,
+      form.leafN,
+      form.leafP,
+      form.leafRefK,
+      form.leafFe,
+      form.leafZn,
+      form.leafB
+    ].some(v => String(v ?? '').trim() !== '');
+
+    if (!hasAnyValue) {
+      setLabAiError('برای تولید تفسیر، حداقل چند مورد از مقادیر آزمایش خاک یا برگ را وارد کنید.');
+      return;
+    }
+
+    setIsGeneratingInterpretation(true);
+    setLabAiError(null);
+    try {
+      const selLand = scopedLands.find(l => l.id === form.landId);
+      const response = await fetch('/api/ai/interpret-lab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          values: form,
+          landInfo: selLand
+            ? {
+                name: selLand.name || selLand.title,
+                pistachioRootstock: selLand.pistachioRootstock,
+                irrigationSystem: selLand.irrigationSystem
+              }
+            : undefined
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setLabAiError(data?.error || 'خطا در تولید تفسیر هوش مصنوعی.');
+        return;
+      }
+      if (data.interpretation) {
+        setForm(prev => ({ ...prev, leafInterpretation: data.interpretation }));
+      }
+    } catch {
+      setLabAiError('امکان برقراری ارتباط با سرور برای تولید تفسیر وجود ندارد.');
+    } finally {
+      setIsGeneratingInterpretation(false);
+    }
+  };
 
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
@@ -159,6 +353,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
             <button
               onClick={() => {
                 setEditingAnalysis(null);
+                resetLabAiState();
                 setForm(
                   createEmptyAnalysisForm(
                     scopedLands.length === 1 ? scopedLands[0].id : ''
@@ -201,6 +396,8 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                         <button
                           onClick={() => {
                             setEditingAnalysis(analysis);
+                            resetLabAiState();
+                            setUploadedSheet(analysis.attachment || null);
                             setForm(analysis);
                             setShowModal(true);
                           }}
@@ -326,6 +523,148 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                 </div>
               </div>
 
+              {/* بخش اختیاری: آپلود برگه آزمایش و تکمیل خودکار فیلدها با هوش مصنوعی */}
+              <div className="bg-emerald-50/50 rounded-2xl border border-emerald-200/90 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowLabAiPanel(prev => !prev)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-right hover:bg-emerald-50 transition"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-1.5 bg-emerald-700 text-white rounded-lg shrink-0">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-black text-emerald-950 block truncate">
+                        تکمیل خودکار فیلدها از روی برگه آزمایش با هوش مصنوعی (اختیاری)
+                      </span>
+                      <span className="text-[11px] text-emerald-800/80 font-bold block truncate">
+                        آپلود عکس یا PDF برگه آزمایشگاه جهت خوانش خودکار مقادیر خاک و برگ
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-emerald-800 shrink-0 transition-transform ${
+                      showLabAiPanel ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {showLabAiPanel && (
+                  <div className="p-4 pt-2 border-t border-emerald-200/70 bg-white space-y-3">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <label className="flex-1 border border-dashed border-emerald-300 hover:border-emerald-600 bg-emerald-50/30 hover:bg-emerald-50/70 rounded-xl p-3 cursor-pointer transition flex items-center gap-3">
+                        <div className="p-2 bg-white border border-emerald-200 rounded-xl text-emerald-700 shrink-0">
+                          <Upload className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className="text-xs font-black text-gray-800 block truncate">
+                            {uploadedSheet ? uploadedSheet.name : 'انتخاب تصویر یا فایل PDF برگه آزمایش'}
+                          </span>
+                          <span className="text-[10px] text-gray-500 font-bold">
+                            فرمت‌های JPG، PNG، WebP و PDF (حداکثر ۱۲ مگابایت)
+                          </span>
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          className="hidden"
+                          onChange={handleLabSheetFileChange}
+                        />
+                      </label>
+
+                      {uploadedSheet && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUploadedSheet(null);
+                            setForm(prev => ({ ...prev, attachment: undefined }));
+                            setLabAiSuccess(null);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-gray-100 hover:bg-rose-50 hover:text-rose-700 text-gray-600 text-xs font-bold transition whitespace-nowrap"
+                        >
+                          حذف فایل
+                        </button>
+                      )}
+                    </div>
+
+                    {uploadedSheet && uploadedSheet.type.startsWith('image/') && (
+                      <div className="flex items-center gap-3 p-2 bg-gray-50 rounded-xl border border-gray-200">
+                        <img
+                          src={uploadedSheet.data}
+                          alt="پیش‌نمایش برگه آزمایش"
+                          className="w-16 h-16 rounded-lg object-cover border border-gray-200 shrink-0"
+                        />
+                        <div className="text-[11px] text-gray-600 font-bold">
+                          فایل برگه آزمایش آماده استخراج هوشمند است و همراه این رکورد نیز ضمیمه می‌شود.
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                      <label className="flex items-center gap-2 text-[11px] font-bold text-gray-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="w-3.5 h-3.5 accent-emerald-700 rounded"
+                          checked={overwriteExistingFields}
+                          onChange={e => setOverwriteExistingFields(e.target.checked)}
+                        />
+                        <span>جایگزینی فیلدهایی که قبلاً مقدار داشته‌اند</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={handleExtractFromLabSheet}
+                        disabled={isExtractingSheet || !uploadedSheet}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-black transition flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs"
+                      >
+                        {isExtractingSheet ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>در حال خوانش برگه آزمایش...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>استخراج خودکار مقادیر از برگه</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {labAiSuccess && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
+                        <div className="font-black flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>
+                            {labAiSuccess.count > 0
+                              ? `${toPersianNumbers(labAiSuccess.count)} شاخص آزمایشگاهی استخراج و در فیلدهای زیر تکمیل شد؛ لطفاً پیش از ذخیره بازبینی کنید.`
+                              : 'برگه بررسی شد اما عدد مشخصی برای فیلدهای استاندارد یافت نشد؛ لطفاً مقادیر را به‌صورت دستی وارد کنید.'}
+                          </span>
+                        </div>
+                        {labAiSuccess.notes && (
+                          <p className="text-[11px] text-emerald-800 font-bold pr-5">
+                            یادداشت خوانش: {labAiSuccess.notes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {labAiError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    {labAiError}
+                  </span>
+                  <button type="button" onClick={() => setLabAiError(null)} className="p-1 hover:bg-rose-100 rounded-lg">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* بخش خاک */}
               <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80 space-y-3">
                 <div className="flex items-center gap-2 pb-2 border-b border-gray-200/60">
@@ -362,6 +701,9 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                         onChange={e => setForm({ ...form, soilTexture: e.target.value })}
                       >
                         <option value="">-- انتخاب بافت خاک --</option>
+                        {form.soilTexture && !soilTextureItems.some(st => st.title === form.soilTexture) && (
+                          <option value={form.soilTexture}>{form.soilTexture}</option>
+                        )}
                         {soilTextureItems.map(st => (
                           <option key={st.id} value={st.title}>
                             {st.title}
@@ -475,7 +817,29 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-black text-gray-700 mb-1 block">تفسیر جامع آزمایشگاه و توصیه‌های کودی</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-black text-gray-700 block">
+                    تفسیر جامع آزمایشگاه و توصیه‌های کودی
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleGenerateAiInterpretation}
+                    disabled={isGeneratingInterpretation}
+                    className="px-3 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-black transition flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {isGeneratingInterpretation ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>در حال نگارش تفسیر...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3 h-3" />
+                        <span>تولید تفسیر با هوش مصنوعی (اختیاری)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   placeholder="تحلیل وضعیت عناصر و توصیه‌های تغذیه برگی یا خاکی پسته..."
@@ -553,7 +917,32 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
               {viewingAnalysis.leafInterpretation && (
                 <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200">
                   <h4 className="font-black text-gray-900 mb-1">تفسیر آزمایشگاه:</h4>
-                  <p className="text-gray-800 leading-relaxed font-bold">{viewingAnalysis.leafInterpretation}</p>
+                  <p className="text-gray-800 leading-relaxed font-bold whitespace-pre-line">{viewingAnalysis.leafInterpretation}</p>
+                </div>
+              )}
+
+              {viewingAnalysis.attachment?.data && (
+                <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-black text-gray-900 flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-emerald-700" />
+                      فایل ضمیمه برگه آزمایش:
+                    </h4>
+                    <a
+                      href={viewingAnalysis.attachment.data}
+                      download={viewingAnalysis.attachment.name || 'lab-sheet'}
+                      className="text-[11px] font-black text-emerald-700 hover:underline"
+                    >
+                      دانلود فایل ({viewingAnalysis.attachment.name})
+                    </a>
+                  </div>
+                  {viewingAnalysis.attachment.type?.startsWith('image/') && (
+                    <img
+                      src={viewingAnalysis.attachment.data}
+                      alt={viewingAnalysis.attachment.name || 'برگه آزمایش'}
+                      className="w-full max-h-64 object-contain rounded-xl border border-gray-200 bg-white"
+                    />
+                  )}
                 </div>
               )}
             </div>
