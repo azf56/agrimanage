@@ -19,6 +19,7 @@ interface VisitsTabProps {
   owners: Owner[];
   user: User | null;
   lookups?: LookupItem[];
+  defaultOwnerId?: string;
   onNavigateToTasks?: () => void;
 }
 
@@ -31,6 +32,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   owners,
   user,
   lookups = [],
+  defaultOwnerId = '',
   onNavigateToTasks
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -39,6 +41,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   const [editingVisit, setEditingVisit] = useState<Visit | null>(null);
   const [viewingVisit, setViewingVisit] = useState<Visit | null>(null);
   const [autoCreateTask, setAutoCreateTask] = useState(true);
+  const [formOwnerId, setFormOwnerId] = useState<string>(defaultOwnerId || '');
+
+  const getLandsByOwner = (ownerId: string) =>
+    ownerId ? lands.filter(l => l.ownerId === ownerId || l.farmerId === ownerId) : [];
+
+  const formOwnerLands = getLandsByOwner(formOwnerId);
 
   // Active Lookup filtered sets
   const growthStages = lookups.filter(l => l.category === 'growth_stages' && l.isActive);
@@ -99,7 +107,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
   ];
 
   const defaultFormValues: Partial<Visit> = {
-    landId: lands[0]?.id || '',
+    landId: '',
     visitDate: getTodayJalali().formatted,
     cropYearStatus: 'سال بار (ON)',
     growthStage: 'تشکیل میوه و ارزنو شدن',
@@ -391,9 +399,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               onClick={() => {
                 setEditingVisit(null);
                 resetAiState();
+                const initialOwnerId = defaultOwnerId || '';
+                const initialOwnerLands = getLandsByOwner(initialOwnerId);
+                setFormOwnerId(initialOwnerId);
                 setForm({
                   ...defaultFormValues,
-                  landId: lands[0]?.id || '',
+                  landId: initialOwnerLands.length === 1 ? initialOwnerLands[0].id : '',
                   visitDate: getTodayJalali().formatted
                 });
                 setShowModal(true);
@@ -490,6 +501,8 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                           onClick={() => {
                             setEditingVisit(visit);
                             resetAiState();
+                            const targetLand = lands.find(l => l.id === visit.landId);
+                            setFormOwnerId(targetLand?.ownerId || targetLand?.farmerId || '');
                             setForm(visit);
                             setShowModal(true);
                           }}
@@ -642,25 +655,38 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
         )}
       </div>
 
-      {/* Modal: New / Edit Visit */}
+      {/* Modal: New / Edit Visit (Calibrated for Desktop & Mobile) */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full p-6 md:p-8 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6 sticky top-0 bg-white z-10">
-              <div>
-                <h3 className="text-lg font-black text-gray-800">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 lg:p-6">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-5xl h-[94dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            {/* Fixed Modal Header */}
+            <div className="flex justify-between items-center px-4 sm:px-6 py-3.5 sm:py-4 border-b border-gray-200 bg-white shrink-0 gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-lg font-black text-gray-900 truncate">
                   {editingVisit ? 'ویرایش فرم بازدید کارشناسی باغات پسته' : 'ثبت گزارش بازدید میدانی جدید'}
                 </h3>
-                <p className="text-xs text-gray-500 font-bold mt-0.5">ثبت تخصصی پایش آفات، بیماری‌ها، وضعیت درختان و توصیه‌های باغبانی</p>
+                <p className="text-[11px] sm:text-xs text-gray-500 font-bold mt-0.5 truncate">
+                  ثبت تخصصی پایش آفات، بیماری‌ها، وضعیت درختان و توصیه‌های باغبانی
+                </p>
               </div>
-              <button onClick={() => setShowModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition">
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="p-2 text-gray-400 hover:text-gray-700 rounded-xl hover:bg-gray-100 transition shrink-0"
+                aria-label="بستن فرم بازدید"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-6">
-              {/* بخش ۱: اطلاعات عمومی */}
-              <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80 space-y-4">
+            {/* Scrollable Form Body */}
+            <form
+              id="visit-entry-form"
+              onSubmit={handleSave}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-5 space-y-5"
+            >
+              {/* بخش ۱: اطلاعات عمومی و انتخاب آبشاری مالک ← باغ */}
+              <div className="bg-gray-50/70 p-3.5 sm:p-5 rounded-2xl border border-gray-200/80 space-y-4">
                 <div className="flex items-center gap-2 pb-2 border-b border-gray-200/60">
                   <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
                     <Sprout className="w-4 h-4" />
@@ -669,23 +695,69 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     مشخصات پایه بازدید و فنولوژی
                   </h4>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="text-xs font-black text-gray-700 mb-1 block">انتخاب باغ پسته *</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
+                  {/* ۱. انتخاب مالک (باغدار) */}
+                  <div className="flex flex-col justify-end">
+                    <label className="text-xs font-black text-gray-700 mb-1 block">
+                      ۱. انتخاب مالک (باغدار) *
+                    </label>
                     <select
                       required
-                      className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                      value={form.landId || ''}
-                      onChange={e => setForm({ ...form, landId: e.target.value })}
+                      className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                      value={formOwnerId}
+                      onChange={e => {
+                        const nextOwnerId = e.target.value;
+                        setFormOwnerId(nextOwnerId);
+                        const nextLands = getLandsByOwner(nextOwnerId);
+                        setForm(prev => ({
+                          ...prev,
+                          landId: nextLands.length === 1 ? nextLands[0].id : ''
+                        }));
+                      }}
                     >
-                      <option value="">انتخاب قطعه باغ...</option>
-                      {lands.map(l => (
-                        <option key={l.id} value={l.id}>{l.name || l.title} (مالک: {getOwnerByLand(l.id)})</option>
-                      ))}
+                      <option value="">-- ابتدا مالک (باغدار) را انتخاب کنید --</option>
+                      {owners.map(o => {
+                        const count = getLandsByOwner(o.id).length;
+                        return (
+                          <option key={o.id} value={o.id}>
+                            {o.name} ({toPersianNumbers(count)} باغ)
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
-                  <div>
+                  {/* ۲. انتخاب باغ پسته (فیلترشده بر اساس مالک) */}
+                  <div className="flex flex-col justify-end">
+                    <label className="text-xs font-black text-gray-700 mb-1 block">
+                      ۲. انتخاب قطعه باغ *
+                    </label>
+                    <select
+                      required
+                      disabled={!formOwnerId || formOwnerLands.length === 0}
+                      className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                      value={form.landId || ''}
+                      onChange={e => setForm({ ...form, landId: e.target.value })}
+                    >
+                      {!formOwnerId ? (
+                        <option value="">ابتدا مالک را انتخاب کنید...</option>
+                      ) : formOwnerLands.length === 0 ? (
+                        <option value="">باغی برای این مالک ثبت نشده است</option>
+                      ) : (
+                        <>
+                          <option value="">-- انتخاب قطعه باغ ({toPersianNumbers(formOwnerLands.length)} مورد) --</option>
+                          {formOwnerLands.map(l => (
+                            <option key={l.id} value={l.id}>
+                              {l.name || l.title} ({toPersianNumbers(l.areaHectares || l.area || 0)} هکتار)
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {/* ۳. تاریخ بازدید */}
+                  <div className="flex flex-col justify-end">
                     {(() => {
                       const selLand = lands.find(l => l.id === form.landId);
                       return (
@@ -703,10 +775,11 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     })()}
                   </div>
 
-                  <div>
+                  {/* ۴. وضعیت سال بار */}
+                  <div className="flex flex-col justify-end">
                     <label className="text-xs font-black text-gray-700 mb-1 block">وضعیت سال بار</label>
                     <select
-                      className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                       value={form.cropYearStatus || 'سال بار (ON)'}
                       onChange={e => setForm({ ...form, cropYearStatus: e.target.value })}
                     >
@@ -716,15 +789,16 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     </select>
                   </div>
 
-                  <div className="md:col-span-2">
-                    <div className="flex justify-between items-center mb-1">
+                  {/* ۵. مرحله فنولوژیکی و رشدی */}
+                  <div className="sm:col-span-2 flex flex-col justify-end">
+                    <div className="flex justify-between items-center mb-1 gap-2">
                       <label className="text-xs font-black text-gray-700">مرحله فنولوژیکی و رشدی</label>
-                      <span className="text-[10px] text-gray-500 font-bold">انتخاب از جدول پایه یا یادداشت دستی</span>
+                      <span className="text-[10px] text-gray-500 font-bold hidden sm:inline">انتخاب از جدول پایه یا یادداشت دستی</span>
                     </div>
                     {growthStages.length > 0 ? (
-                      <div className="space-y-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <select
-                          className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                          className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                           value={form.growthStage || ''}
                           onChange={e => setForm({ ...form, growthStage: e.target.value })}
                         >
@@ -738,7 +812,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                         <input
                           type="text"
                           placeholder="یا یادداشت دستی مرحله رشدی..."
-                          className="w-full p-2 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                          className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                           value={form.growthStage || ''}
                           onChange={e => setForm({ ...form, growthStage: e.target.value })}
                         />
@@ -747,7 +821,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       <input
                         type="text"
                         placeholder="مثال: تورم جوانه، پس از گلدهی، ارزنو، پر شدن مغز، خندانی"
-                        className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                         value={form.growthStage || ''}
                         onChange={e => setForm({ ...form, growthStage: e.target.value })}
                       />
@@ -757,7 +831,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* بخش ۲: شرایط جوی و داده‌های ثبت هواشناسی */}
-              <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80 space-y-4">
+              <div className="bg-gray-50/70 p-3.5 sm:p-5 rounded-2xl border border-gray-200/80 space-y-4">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-2 border-b border-gray-200/60">
                   <div className="flex items-center gap-2">
                     <div className="p-1.5 bg-sky-100 text-sky-800 rounded-lg">
@@ -777,7 +851,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                     type="button"
                     onClick={handleAutoFetchWeather}
                     disabled={isFetchingWeather}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition ${
+                    className={`w-full sm:w-auto justify-center px-3 py-2 sm:py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition whitespace-nowrap ${
                       isFetchingWeather 
                         ? 'bg-gray-200 text-gray-500 cursor-wait'
                         : weatherFetchSuccess
@@ -790,7 +864,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   {/* فیلد ۱: دما */}
                   <div>
                     <label className="text-xs font-black text-gray-700 mb-1 flex items-center gap-1">
@@ -921,13 +995,13 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* گروه ۱: آفات حشره‌ای */}
-              <div className="bg-amber-50/40 p-5 rounded-2xl border border-amber-200/80 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-amber-200/60">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-amber-100 text-amber-800 rounded-lg">
+              <div className="bg-amber-50/40 p-3.5 sm:p-5 rounded-2xl border border-amber-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-amber-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 bg-amber-100 text-amber-800 rounded-lg shrink-0">
                       <Bug className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-xs font-black text-gray-900">
                         گروه ۱: آفات حشره‌ای
                       </h4>
@@ -936,12 +1010,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] font-black bg-amber-100 text-amber-800 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-amber-800 whitespace-nowrap shrink-0">
                     ۹ شاخص تخصصی
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-end">
                   {/* ۱. پسیل معمولی پسته */}
                   <div>
                     <label className="text-xs font-black text-gray-700 mb-1 block">پسیل معمولی پسته</label>
@@ -1106,13 +1180,13 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* گروه ۲: کنه‌ها */}
-              <div className="bg-orange-50/40 p-5 rounded-2xl border border-orange-200/80 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-orange-200/60">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-orange-100 text-orange-800 rounded-lg">
+              <div className="bg-orange-50/40 p-3.5 sm:p-5 rounded-2xl border border-orange-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-orange-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 bg-orange-100 text-orange-800 rounded-lg shrink-0">
                       <Bug className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-xs font-black text-gray-900">
                         گروه ۲: کنه‌ها
                       </h4>
@@ -1121,12 +1195,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] font-black bg-orange-100 text-orange-800 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-orange-800 whitespace-nowrap shrink-0">
                     ۲ شاخص تخصصی
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
                   {/* ۱. کنه تارعنکبوتی */}
                   <div>
                     <label className="text-xs font-black text-gray-700 mb-1 block">کنه تارعنکبوتی</label>
@@ -1161,13 +1235,13 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* گروه ۳: بیماری‌های قارچی */}
-              <div className="bg-rose-50/40 p-5 rounded-2xl border border-rose-200/80 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-rose-200/60">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-rose-100 text-rose-800 rounded-lg">
+              <div className="bg-rose-50/40 p-3.5 sm:p-5 rounded-2xl border border-rose-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-rose-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 bg-rose-100 text-rose-800 rounded-lg shrink-0">
                       <ShieldAlert className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-xs font-black text-gray-900">
                         گروه ۳: بیماری‌های قارچی
                       </h4>
@@ -1176,12 +1250,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] font-black bg-rose-100 text-rose-800 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-rose-800 whitespace-nowrap shrink-0">
                     ۸ شاخص تخصصی
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-end">
                   {/* ۱. پژمردگی ورتیسیلیومی */}
                   <div>
                     <label className="text-xs font-black text-gray-700 mb-1 block">پژمردگی ورتیسیلیومی</label>
@@ -1405,13 +1479,13 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* گروه ۷: ناهنجاری‌های غیرزنده و وضعیت عمومی درخت */}
-              <div className="bg-teal-50/40 p-5 rounded-2xl border border-teal-200/80 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-teal-200/60">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-teal-100 text-teal-800 rounded-lg">
+              <div className="bg-teal-50/40 p-3.5 sm:p-5 rounded-2xl border border-teal-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-teal-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 bg-teal-100 text-teal-800 rounded-lg shrink-0">
                       <AlertTriangle className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-xs font-black text-gray-900">
                         گروه ۷: ناهنجاری‌های غیرزنده و شاخص‌های تغذیه‌ای-محیطی
                       </h4>
@@ -1420,12 +1494,12 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] font-black bg-teal-100 text-teal-800 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-teal-800 whitespace-nowrap shrink-0">
                     ۴ شاخص اصلی + وضعیت درخت
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-end">
                   {/* ۱. شوری خاک و آب */}
                   <div>
                     <label className="text-xs font-black text-gray-700 mb-1 block">شوری خاک و آب</label>
@@ -1529,7 +1603,7 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               </div>
 
               {/* بخش ۵: توصیه کارشناسی و تکمیلی */}
-              <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80 space-y-4">
+              <div className="bg-gray-50/70 p-3.5 sm:p-5 rounded-2xl border border-gray-200/80 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-200/60">
                   <div className="flex items-center gap-2">
                     <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
@@ -1830,43 +1904,46 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
                 </div>
               </div>
 
-              <div className="flex gap-3 pt-4 border-t border-gray-100">
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
-                >
-                  {editingVisit ? 'ذخیره تغییرات گزارش' : 'ثبت نهایی گزارش بازدید'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-200 transition text-xs"
-                >
-                  انصراف
-                </button>
-              </div>
             </form>
+
+            {/* Fixed Modal Footer (Always Visible on Desktop & Mobile) */}
+            <div className="flex items-center gap-3 px-4 sm:px-6 py-3.5 border-t border-gray-200 bg-gray-50/95 shrink-0">
+              <button
+                type="submit"
+                form="visit-entry-form"
+                className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-md transition text-xs"
+              >
+                {editingVisit ? 'ذخیره تغییرات گزارش' : 'ثبت نهایی گزارش بازدید'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="px-6 bg-white border border-gray-200 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-100 transition text-xs"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Modal: View Visit Details */}
       {viewingVisit && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full p-6 md:p-8 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6 sticky top-0 bg-white z-10">
-              <div>
-                <h3 className="text-lg font-black text-gray-800">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-3xl w-full h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-4 sm:px-6 py-4 border-b border-gray-100 shrink-0 bg-white">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-black text-gray-800 truncate">
                   جزئیات کامل گزارش بازدید {getLandName(viewingVisit.landId)}
                 </h3>
                 <span className="text-xs font-mono font-bold text-gray-500">تاریخ ثبت: {viewingVisit.visitDate}</span>
               </div>
-              <button onClick={() => setViewingVisit(null)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition">
+              <button onClick={() => setViewingVisit(null)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-4 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 space-y-4 text-xs">
               {/* Weather Status Box in Details View */}
               {(viewingVisit.weatherCondition || viewingVisit.temperature !== undefined || viewingVisit.humidity !== undefined || viewingVisit.windSpeed !== undefined) && (
                 <div className="bg-gray-50 border border-gray-200 p-4 rounded-2xl space-y-2.5">
@@ -1995,10 +2072,10 @@ export const VisitsTab: React.FC<VisitsTabProps> = ({
               )}
             </div>
 
-            <div className="pt-6 border-t border-gray-100 mt-6 flex justify-end">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-gray-100 bg-gray-50/90 shrink-0 flex justify-end">
               <button
                 onClick={() => setViewingVisit(null)}
-                className="bg-emerald-700 text-white font-black px-6 py-2.5 rounded-xl text-xs"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-black px-6 py-2.5 rounded-xl text-xs transition"
               >
                 بستن
               </button>

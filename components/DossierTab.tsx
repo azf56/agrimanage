@@ -30,6 +30,7 @@ interface DossierTabProps {
   labAnalyses: LabAnalysis[];
   user: User | null;
   initialLandId?: string | null;
+  defaultOwnerId?: string;
   onEditLand?: (land: Land) => void;
   onNavigateToArazi?: () => void;
 }
@@ -43,12 +44,13 @@ export const DossierTab: React.FC<DossierTabProps> = ({
   labAnalyses,
   user,
   initialLandId,
+  defaultOwnerId = '',
   onEditLand,
   onNavigateToArazi
 }) => {
   const isFarmer = user?.role === 'farmer';
 
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string>('');
+  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(defaultOwnerId || '');
   const [selectedLandId, setSelectedLandId] = useState<string>(initialLandId || '');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -62,6 +64,12 @@ export const DossierTab: React.FC<DossierTabProps> = ({
       }
     }
   }, [initialLandId, lands]);
+
+  // همگام‌سازی با باغدار پیش‌فرض انتخاب‌شده در بالای سامانه
+  useEffect(() => {
+    if (initialLandId || isFarmer) return;
+    setSelectedOwnerId(defaultOwnerId || '');
+  }, [defaultOwnerId, initialLandId, isFarmer]);
 
   // نگاشت سریع مالکان برای نمایش نام باغدار کنار هر باغ
   const ownerMap = useMemo(() => {

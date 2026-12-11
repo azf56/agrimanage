@@ -19,6 +19,7 @@ interface TasksTabProps {
   lands: Land[];
   owners: Owner[];
   user: User | null;
+  defaultOwnerId?: string;
   onNavigateToVisits?: () => void;
 }
 
@@ -30,6 +31,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   lands,
   owners,
   user,
+  defaultOwnerId = '',
   onNavigateToVisits
 }) => {
   // Main Sub-tabs: 'tasks' (Approved Guidelines & Tasks) vs 'recommendations' (Field Visit Recommendations)
@@ -46,7 +48,15 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   // Filtering states for Recommendations Sub-tab
   const [recSearchTerm, setRecSearchTerm] = useState('');
   const [recStatusFilter, setRecStatusFilter] = useState<'all' | 'pending' | 'converted'>('all');
+  const [recOwnerFilter, setRecOwnerFilter] = useState<string>('all');
   const [recLandFilter, setRecLandFilter] = useState<string>('all');
+
+  // Cascading owner selector for manual task modal
+  const [formOwnerId, setFormOwnerId] = useState<string>(defaultOwnerId || '');
+  const getLandsByOwner = (ownerId: string) =>
+    ownerId ? lands.filter(l => l.ownerId === ownerId || l.farmerId === ownerId) : [];
+  const formOwnerLands = getLandsByOwner(formOwnerId);
+  const recFilteredLands = recOwnerFilter === 'all' ? lands : getLandsByOwner(recOwnerFilter);
 
   // Convert recommendation modal
   const [convertingVisit, setConvertingVisit] = useState<Visit | null>(null);
@@ -73,12 +83,26 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
   // Manual Task creation form
   const [form, setForm] = useState<Partial<Task>>({
-    landId: lands[0]?.id || '',
+    landId: '',
     category: 'pest_control',
     title: '',
     description: '',
     dueDate: getTodayJalali().formatted
   });
+
+  const openNewTaskModal = () => {
+    const initialOwnerId = defaultOwnerId || '';
+    const initialLands = getLandsByOwner(initialOwnerId);
+    setFormOwnerId(initialOwnerId);
+    setForm({
+      landId: initialLands.length === 1 ? initialLands[0].id : '',
+      category: 'pest_control',
+      title: '',
+      description: '',
+      dueDate: getTodayJalali().formatted
+    });
+    setShowModal(true);
+  };
 
   const getLandName = (id: string) => {
     const l = lands.find(item => item.id === id);
@@ -129,7 +153,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
     setTasks(prev => [newTask, ...prev]);
     setShowModal(false);
-    setForm({ landId: lands[0]?.id || '', category: 'pest_control', title: '', description: '', dueDate: getTodayJalali().formatted });
+    setFormOwnerId(defaultOwnerId || '');
+    setForm({ landId: '', category: 'pest_control', title: '', description: '', dueDate: getTodayJalali().formatted });
   };
 
   // Open convert modal for a specific visit recommendation
@@ -303,6 +328,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       ownerName.toLowerCase().includes(recSearchTerm.toLowerCase()) ||
       (v.visitDate || '').includes(recSearchTerm);
 
+    const landObj = lands.find(l => l.id === v.landId);
+    const matchesOwner =
+      recOwnerFilter === 'all' ||
+      landObj?.ownerId === recOwnerFilter ||
+      landObj?.farmerId === recOwnerFilter;
     const matchesLand = recLandFilter === 'all' || v.landId === recLandFilter;
 
     const isConverted = !!v.convertedToTaskId || tasks.some(t => t.visitId === v.id);
@@ -310,7 +340,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     if (recStatusFilter === 'pending') matchesStatus = !isConverted;
     else if (recStatusFilter === 'converted') matchesStatus = isConverted;
 
-    return matchesSearch && matchesLand && matchesStatus;
+    return matchesSearch && matchesOwner && matchesLand && matchesStatus;
   });
 
   return (
@@ -347,7 +377,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
             {activeSubTab === 'tasks' && user?.role !== 'farmer' && (
               <button
-                onClick={() => setShowModal(true)}
+                onClick={openNewTaskModal}
                 className="w-full sm:w-auto justify-center bg-emerald-700 hover:bg-emerald-800 text-white px-3 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black flex items-center gap-1.5 shadow-md transition text-center"
               >
                 <Plus className="w-4 h-4 shrink-0" />
@@ -635,7 +665,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 <p className="font-bold text-xs">هیچ دستورالعمل یا وظیفه‌ای با فیلترهای انتخابی یافت نشد.</p>
                 {user?.role !== 'farmer' && (
                   <button
-                    onClick={() => setShowModal(true)}
+                    onClick={openNewTaskModal}
                     className="inline-flex items-center gap-1.5 bg-emerald-700 text-white text-xs font-black px-4 py-2 rounded-xl"
                   >
                     <Plus className="w-4 h-4" /> تعریف دستورالعمل جدید
@@ -699,8 +729,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               </button>
             </div>
 
-            {/* ردیف جداگانه جستجو و انتخاب باغ */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full">
+            {/* ردیف جداگانه جستجو و انتخاب آبشاری مالک ← باغ */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 w-full">
               <div className="relative sm:col-span-2">
                 <Search className="w-4 h-4 text-gray-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -713,12 +743,28 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               </div>
 
               <select
+                value={recOwnerFilter}
+                onChange={e => {
+                  setRecOwnerFilter(e.target.value);
+                  setRecLandFilter('all');
+                }}
+                className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="all">همه مالکان (باغداران)</option>
+                {owners.map(o => (
+                  <option key={o.id} value={o.id}>{o.name}</option>
+                ))}
+              </select>
+
+              <select
                 value={recLandFilter}
                 onChange={e => setRecLandFilter(e.target.value)}
                 className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-emerald-500"
               >
-                <option value="all">همه باغات پسته</option>
-                {lands.map(l => (
+                <option value="all">
+                  {recOwnerFilter === 'all' ? 'همه باغات پسته' : `همه باغات مالک (${toPersianNumbers(recFilteredLands.length)})`}
+                </option>
+                {recFilteredLands.map(l => (
                   <option key={l.id} value={l.id}>{l.name || l.title}</option>
                 ))}
               </select>
@@ -982,37 +1028,86 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: MANUAL TASK CREATION */}
+      {/* MODAL: MANUAL TASK CREATION (Cascading Owner -> Land) */}
       {/* ========================================================================= */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 md:p-8 my-8">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6">
-              <h3 className="text-lg font-black text-gray-800">تعریف دستورالعمل / وظیفه باغبانی</h3>
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-xl w-full h-[90dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-gray-100 shrink-0 bg-white">
+              <h3 className="text-base sm:text-lg font-black text-gray-800">تعریف دستورالعمل / وظیفه باغبانی</h3>
               <button onClick={() => setShowModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4">
-              <div>
-                <label className="text-xs font-black text-gray-700 mb-1 block">باغ پسته هدف *</label>
-                <select
-                  className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                  value={form.landId}
-                  onChange={e => setForm({ ...form, landId: e.target.value })}
-                >
-                  {lands.map(l => (
-                    <option key={l.id} value={l.id}>{l.name || l.title}</option>
-                  ))}
-                </select>
+            <form
+              id="manual-task-form"
+              onSubmit={handleSave}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* ۱. انتخاب مالک (باغدار) */}
+                <div>
+                  <label className="text-xs font-black text-gray-700 mb-1 block">۱. انتخاب مالک (باغدار) *</label>
+                  <select
+                    required
+                    className="w-full min-h-[42px] p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formOwnerId}
+                    onChange={e => {
+                      const nextOwnerId = e.target.value;
+                      setFormOwnerId(nextOwnerId);
+                      const nextLands = getLandsByOwner(nextOwnerId);
+                      setForm(prev => ({
+                        ...prev,
+                        landId: nextLands.length === 1 ? nextLands[0].id : ''
+                      }));
+                    }}
+                  >
+                    <option value="">-- ابتدا مالک را انتخاب کنید --</option>
+                    {owners.map(o => {
+                      const count = getLandsByOwner(o.id).length;
+                      return (
+                        <option key={o.id} value={o.id}>
+                          {o.name} ({toPersianNumbers(count)} باغ)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* ۲. انتخاب باغ پسته هدف (فیلترشده بر اساس مالک) */}
+                <div>
+                  <label className="text-xs font-black text-gray-700 mb-1 block">۲. باغ پسته هدف *</label>
+                  <select
+                    required
+                    disabled={!formOwnerId || formOwnerLands.length === 0}
+                    className="w-full min-h-[42px] p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                    value={form.landId || ''}
+                    onChange={e => setForm({ ...form, landId: e.target.value })}
+                  >
+                    {!formOwnerId ? (
+                      <option value="">ابتدا مالک را انتخاب کنید...</option>
+                    ) : formOwnerLands.length === 0 ? (
+                      <option value="">باغی برای این مالک ثبت نشده است</option>
+                    ) : (
+                      <>
+                        <option value="">-- انتخاب قطعه باغ ({toPersianNumbers(formOwnerLands.length)} مورد) --</option>
+                        {formOwnerLands.map(l => (
+                          <option key={l.id} value={l.id}>
+                            {l.name || l.title} ({toPersianNumbers(l.areaHectares || l.area || 0)} هکتار)
+                          </option>
+                        ))}
+                      </>
+                    )}
+                  </select>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">دسته‌بندی عملیات</label>
                   <select
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full min-h-[42px] p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                     value={form.category}
                     onChange={e => setForm({ ...form, category: e.target.value as TaskCategory })}
                   >
@@ -1062,23 +1157,24 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   onChange={e => setForm({ ...form, description: e.target.value })}
                 />
               </div>
-
-              <div className="flex gap-3 pt-4 border-t border-gray-100">
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-xl shadow-lg transition text-xs"
-                >
-                  ثبت دستورالعمل
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-xl hover:bg-gray-200 transition text-xs"
-                >
-                  انصراف
-                </button>
-              </div>
             </form>
+
+            <div className="flex gap-3 px-5 sm:px-6 py-3.5 border-t border-gray-100 bg-gray-50/95 shrink-0">
+              <button
+                type="submit"
+                form="manual-task-form"
+                className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-xl shadow-md transition text-xs"
+              >
+                ثبت دستورالعمل
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="px-6 bg-white border border-gray-200 text-gray-600 font-bold py-3 rounded-xl hover:bg-gray-100 transition text-xs"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -131,6 +131,8 @@ export interface WaterSource {
   waterSar?: string; // نسبت جذب سدیم
   latitude?: string | number;
   longitude?: string | number;
+  osmUrl?: string;
+  wellMapUrl?: string;
 }
 
 export interface LandPriorHistory {

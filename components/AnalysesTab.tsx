@@ -31,6 +31,7 @@ interface AnalysesTabProps {
   user: User | null;
   lookups?: LookupItem[];
   ownerFilter?: string;
+  defaultOwnerId?: string;
   externalCreateTrigger?: { nonce: number; landId?: string } | null;
   onExternalCreateHandled?: () => void;
 }
@@ -43,6 +44,7 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
   user,
   lookups = [],
   ownerFilter,
+  defaultOwnerId = '',
   externalCreateTrigger,
   onExternalCreateHandled
 }) => {
@@ -50,8 +52,17 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
   const [showModal, setShowModal] = useState(false);
   const [editingAnalysis, setEditingAnalysis] = useState<LabAnalysis | null>(null);
   const [viewingAnalysis, setViewingAnalysis] = useState<LabAnalysis | null>(null);
+  const [formOwnerId, setFormOwnerId] = useState<string>(ownerFilter || defaultOwnerId || '');
 
   const soilTextureItems = lookups.filter(l => l.category === 'soil_textures' && l.isActive);
+
+  const getLandsByOwner = (ownerId: string) =>
+    ownerId ? lands.filter(l => l.ownerId === ownerId || l.farmerId === ownerId) : [];
+
+  const formOwnerLands = useMemo(
+    () => getLandsByOwner(formOwnerId),
+    [lands, formOwnerId]
+  );
 
   const scopedLands = useMemo(
     () =>
@@ -114,14 +125,21 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
 
   useEffect(() => {
     if (!externalCreateTrigger || user?.role === 'farmer') return;
+    const triggerLand = externalCreateTrigger.landId
+      ? lands.find(l => l.id === externalCreateTrigger.landId)
+      : undefined;
+    const nextOwnerId =
+      triggerLand?.ownerId || triggerLand?.farmerId || ownerFilter || defaultOwnerId || '';
+    const nextOwnerLands = getLandsByOwner(nextOwnerId);
     const validLandId =
-      externalCreateTrigger.landId && scopedLandIds.has(externalCreateTrigger.landId)
-        ? externalCreateTrigger.landId
-        : scopedLands.length === 1
-        ? scopedLands[0].id
+      triggerLand && nextOwnerLands.some(l => l.id === triggerLand.id)
+        ? triggerLand.id
+        : nextOwnerLands.length === 1
+        ? nextOwnerLands[0].id
         : '';
     setEditingAnalysis(null);
     resetLabAiState();
+    setFormOwnerId(nextOwnerId);
     setForm(createEmptyAnalysisForm(validLandId));
     setShowModal(true);
     onExternalCreateHandled?.();
@@ -354,14 +372,17 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
               onClick={() => {
                 setEditingAnalysis(null);
                 resetLabAiState();
+                const initialOwnerId = ownerFilter || defaultOwnerId || '';
+                const initialOwnerLands = getLandsByOwner(initialOwnerId);
+                setFormOwnerId(initialOwnerId);
                 setForm(
                   createEmptyAnalysisForm(
-                    scopedLands.length === 1 ? scopedLands[0].id : ''
+                    initialOwnerLands.length === 1 ? initialOwnerLands[0].id : ''
                   )
                 );
                 setShowModal(true);
               }}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
+              className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
             >
               <Plus className="w-4 h-4" /> ثبت برگه آنالیز جدید
             </button>
@@ -398,6 +419,8 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                             setEditingAnalysis(analysis);
                             resetLabAiState();
                             setUploadedSheet(analysis.attachment || null);
+                            const targetLand = lands.find(l => l.id === analysis.landId);
+                            setFormOwnerId(targetLand?.ownerId || targetLand?.farmerId || '');
                             setForm(analysis);
                             setShowModal(true);
                           }}
@@ -468,45 +491,89 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
 
       {/* Modal: New / Edit Analysis */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full p-6 md:p-8 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6 sticky top-0 bg-white z-10">
-              <div>
-                <h3 className="text-lg font-black text-gray-800">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-4xl w-full h-[94dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-4 sm:px-6 py-4 border-b border-gray-200 bg-white shrink-0 gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-lg font-black text-gray-800 truncate">
                   {editingAnalysis ? 'ویرایش نتایج آنالیز آزمایشگاهی' : 'ثبت برگه آزمایش خاک و برگ پسته'}
                 </h3>
-                <p className="text-xs text-gray-500 font-bold mt-0.5">ورود داده‌های آزمایشگاهی، تعیین عناصر پرمصرف و کم‌مصرف و تفسیر</p>
+                <p className="text-[11px] sm:text-xs text-gray-500 font-bold mt-0.5 truncate">
+                  ورود داده‌های آزمایشگاهی، تعیین عناصر پرمصرف و کم‌مصرف و تفسیر
+                </p>
               </div>
-              <button onClick={() => setShowModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition">
+              <button onClick={() => setShowModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50/70 p-5 rounded-2xl border border-gray-200/80">
+            <form
+              id="analysis-entry-form"
+              onSubmit={handleSave}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-5 space-y-5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 bg-gray-50/70 p-3.5 sm:p-5 rounded-2xl border border-gray-200/80 items-end">
+                {/* ۱. انتخاب مالک (باغدار) */}
                 <div>
-                  <label className="text-xs font-black text-gray-700 mb-1 block">انتخاب قطعه باغ *</label>
+                  <label className="text-xs font-black text-gray-700 mb-1 block">۱. انتخاب مالک (باغدار) *</label>
                   <select
                     required
-                    className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    disabled={Boolean(ownerFilter)}
+                    className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100"
+                    value={formOwnerId}
+                    onChange={e => {
+                      const nextOwnerId = e.target.value;
+                      setFormOwnerId(nextOwnerId);
+                      const nextLands = getLandsByOwner(nextOwnerId);
+                      setForm(prev => ({
+                        ...prev,
+                        landId: nextLands.length === 1 ? nextLands[0].id : ''
+                      }));
+                    }}
+                  >
+                    <option value="">-- ابتدا مالک (باغدار) را انتخاب کنید --</option>
+                    {owners.map(o => {
+                      const count = getLandsByOwner(o.id).length;
+                      return (
+                        <option key={o.id} value={o.id}>
+                          {o.name} ({toPersianNumbers(count)} باغ)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* ۲. انتخاب قطعه باغ (فیلترشده بر اساس مالک) */}
+                <div>
+                  <label className="text-xs font-black text-gray-700 mb-1 block">۲. انتخاب قطعه باغ *</label>
+                  <select
+                    required
+                    disabled={!formOwnerId || formOwnerLands.length === 0}
+                    className="w-full min-h-[42px] p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
                     value={form.landId || ''}
                     onChange={e => setForm({ ...form, landId: e.target.value })}
                   >
-                    <option value="">انتخاب قطعه باغ...</option>
-                    {scopedLands.map(l => (
-                      <option key={l.id} value={l.id}>{l.name || l.title} (باغدار: {getOwnerByLand(l.id)})</option>
-                    ))}
+                    {!formOwnerId ? (
+                      <option value="">ابتدا مالک را انتخاب کنید...</option>
+                    ) : formOwnerLands.length === 0 ? (
+                      <option value="">باغی برای این مالک ثبت نشده است</option>
+                    ) : (
+                      <>
+                        <option value="">-- انتخاب قطعه باغ ({toPersianNumbers(formOwnerLands.length)} مورد) --</option>
+                        {formOwnerLands.map(l => (
+                          <option key={l.id} value={l.id}>
+                            {l.name || l.title} ({toPersianNumbers(l.areaHectares || l.area || 0)} هکتار)
+                          </option>
+                        ))}
+                      </>
+                    )}
                   </select>
-                  {scopedLands.length === 0 && (
-                    <p className="text-[11px] text-amber-700 font-bold mt-1">
-                      هیچ باغی برای این مالک ثبت نشده است.
-                    </p>
-                  )}
                 </div>
 
+                {/* ۳. تاریخ نمونه‌برداری */}
                 <div>
                   {(() => {
-                    const selLand = scopedLands.find(l => l.id === form.landId);
+                    const selLand = lands.find(l => l.id === form.landId);
                     return (
                       <JalaliDatePicker
                         required
@@ -849,22 +916,24 @@ export const AnalysesTab: React.FC<AnalysesTabProps> = ({
                 />
               </div>
 
-              <div className="flex gap-3 pt-4 border-t border-gray-100">
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
-                >
-                  {editingAnalysis ? 'ذخیره تغییرات آنالیز' : 'ثبت برگه آنالیز آزمایشگاه'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-200 transition text-xs"
-                >
-                  انصراف
-                </button>
-              </div>
             </form>
+
+            <div className="flex gap-3 px-4 sm:px-6 py-3.5 border-t border-gray-200 bg-gray-50/95 shrink-0">
+              <button
+                type="submit"
+                form="analysis-entry-form"
+                className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-md transition text-xs"
+              >
+                {editingAnalysis ? 'ذخیره تغییرات آنالیز' : 'ثبت برگه آنالیز آزمایشگاه'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="px-6 bg-white border border-gray-200 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-100 transition text-xs"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}

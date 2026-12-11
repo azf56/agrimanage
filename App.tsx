@@ -85,6 +85,13 @@ export const App: React.FC = () => {
   const [dossierLandId, setDossierLandId] = useState<string | null>(null);
   const [landToEditFromDossier, setLandToEditFromDossier] = useState<Land | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [defaultOwnerId, setDefaultOwnerId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('agrimanage_default_owner_id') || '';
+    } catch {
+      return '';
+    }
+  });
 
   // Offline Engine & Network Sync States
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -105,6 +112,25 @@ export const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   const API_URL = '/api';
+
+  // Persist default active farmer selection for staff roles
+  useEffect(() => {
+    try {
+      if (defaultOwnerId) {
+        localStorage.setItem('agrimanage_default_owner_id', defaultOwnerId);
+      } else {
+        localStorage.removeItem('agrimanage_default_owner_id');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [defaultOwnerId]);
+
+  useEffect(() => {
+    if (defaultOwnerId && owners.length > 0 && !owners.some(o => o.id === defaultOwnerId)) {
+      setDefaultOwnerId('');
+    }
+  }, [defaultOwnerId, owners]);
 
   // Instant Offline Boot & Sync Setup
   useEffect(() => {
@@ -399,6 +425,16 @@ export const App: React.FC = () => {
   };
 
   const currentTabInfo = getTabLabel(activeTab);
+  const canSelectDefaultOwner = Boolean(
+    currentUser && ['admin', 'expert', 'operator'].includes(currentUser.role)
+  );
+  const activeDefaultOwner = canSelectDefaultOwner
+    ? visibleOwners.find(o => o.id === defaultOwnerId) || null
+    : null;
+  const activeDefaultOwnerId = activeDefaultOwner ? activeDefaultOwner.id : '';
+  const activeDefaultOwnerLandsCount = activeDefaultOwner
+    ? visibleLands.filter(l => l.ownerId === activeDefaultOwner.id || l.farmerId === activeDefaultOwner.id).length
+    : 0;
   const activeDossierLand = dossierLandId ? visibleLands.find(l => l.id === dossierLandId) || null : null;
   const activeDossierOwner = activeDossierLand
     ? visibleOwners.find(o => o.id === activeDossierLand.ownerId || o.id === activeDossierLand.farmerId)
@@ -569,6 +605,96 @@ export const App: React.FC = () => {
           </div>
         </header>
 
+        {/* Active Default Farmer Context Bar for Admin / Expert / Operator */}
+        {canSelectDefaultOwner && (
+          <div
+            className={`border-b transition-colors print:hidden lg:sticky lg:top-16 lg:z-20 ${
+              activeDefaultOwner
+                ? 'bg-emerald-50/95 border-emerald-200/90 backdrop-blur-sm'
+                : 'bg-white/95 border-gray-200/80 backdrop-blur-sm'
+            }`}
+          >
+            <div className="px-4 sm:px-6 lg:px-8 py-2.5 max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`p-1.5 rounded-xl shrink-0 ${
+                    activeDefaultOwner
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-gray-100 text-gray-500'
+                  }`}
+                >
+                  <UserCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className="font-bold text-gray-500 whitespace-nowrap">
+                    باغدار پیش‌فرض فرم‌ها:
+                  </span>
+                  {activeDefaultOwner ? (
+                    <>
+                      <span className="font-black text-emerald-950 truncate">
+                        {activeDefaultOwner.name}
+                      </span>
+                      <span className="text-emerald-700/70 font-bold" aria-hidden="true">·</span>
+                      <span className="text-emerald-800 font-bold tabular-nums whitespace-nowrap">
+                        {toPersianNumbers(activeDefaultOwnerLandsCount)} باغ
+                      </span>
+                      {activeDefaultOwner.mobile && (
+                        <>
+                          <span className="text-emerald-700/70 font-bold hidden sm:inline" aria-hidden="true">·</span>
+                          <span className="text-emerald-800/90 font-mono text-[11px] hidden sm:inline tabular-nums">
+                            {toPersianNumbers(activeDefaultOwner.mobile)}
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <span className="font-bold text-gray-600">
+                      انتخاب نشده (انتخاب دستی مالک در هر فرم)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                <select
+                  aria-label="انتخاب باغدار پیش‌فرض"
+                  value={activeDefaultOwnerId}
+                  onChange={e => setDefaultOwnerId(e.target.value)}
+                  className={`flex-1 sm:w-64 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border outline-none transition focus:ring-2 focus:ring-emerald-500/40 ${
+                    activeDefaultOwner
+                      ? 'bg-white border-emerald-300 text-emerald-950'
+                      : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-white'
+                  }`}
+                >
+                  <option value="">-- بدون باغدار پیش‌فرض (همه باغداران) --</option>
+                  {visibleOwners.map(owner => {
+                    const count = visibleLands.filter(
+                      l => l.ownerId === owner.id || l.farmerId === owner.id
+                    ).length;
+                    return (
+                      <option key={owner.id} value={owner.id}>
+                        {owner.name} ({toPersianNumbers(count)} باغ)
+                      </option>
+                    );
+                  })}
+                </select>
+
+                {activeDefaultOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setDefaultOwnerId('')}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-gray-600 hover:text-rose-700 border border-emerald-200 hover:border-rose-200 text-xs font-black transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                    title="پاک کردن باغدار پیش‌فرض"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">پاک کردن</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Main Content Area */}
         <main id="app-main-content" className="px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full max-w-7xl mx-auto space-y-6">
           
@@ -622,6 +748,8 @@ export const App: React.FC = () => {
               onOpenDossier={(land) => setDossierLandId(land.id)}
               externalEditLand={landToEditFromDossier}
               onClearExternalEditLand={() => setLandToEditFromDossier(null)}
+              defaultOwnerId={activeDefaultOwnerId}
+              onSelectDefaultOwner={canSelectDefaultOwner ? setDefaultOwnerId : undefined}
             />
           )}
 
@@ -634,6 +762,7 @@ export const App: React.FC = () => {
               tasks={visibleTasks}
               labAnalyses={visibleLabAnalyses}
               user={currentUser}
+              defaultOwnerId={activeDefaultOwnerId}
               onEditLand={isFarmer ? undefined : (land) => {
                 setActiveTab('arazi');
                 setAraziSubTab('lands');
@@ -656,6 +785,7 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               lookups={lookups}
+              defaultOwnerId={activeDefaultOwnerId}
               onNavigateToTasks={() => setActiveTab('tasks')}
             />
           )}
@@ -668,6 +798,7 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               lookups={lookups}
+              defaultOwnerId={activeDefaultOwnerId}
             />
           )}
 
@@ -680,6 +811,7 @@ export const App: React.FC = () => {
               lands={visibleLands}
               owners={visibleOwners}
               user={currentUser}
+              defaultOwnerId={activeDefaultOwnerId}
               onNavigateToVisits={() => setActiveTab('visits')}
             />
           )}
@@ -687,8 +819,10 @@ export const App: React.FC = () => {
           {activeTab === 'map' && (
             <MapReport
               lands={visibleLands}
+              owners={visibleOwners}
               waterSources={visibleWaterSources}
               labAnalyses={visibleLabAnalyses}
+              defaultOwnerId={activeDefaultOwnerId}
             />
           )}
 
@@ -698,6 +832,7 @@ export const App: React.FC = () => {
               setMessages={handleUpdateMessages}
               owners={visibleOwners}
               user={currentUser}
+              defaultOwnerId={activeDefaultOwnerId}
             />
           )}
 

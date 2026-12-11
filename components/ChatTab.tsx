@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Message, Owner, User } from '../types';
 import { MessageSquare, Send, CheckCheck, Phone, Search, Users } from 'lucide-react';
 
@@ -7,20 +7,28 @@ interface ChatTabProps {
   setMessages: (data: Message[] | ((prev: Message[]) => Message[])) => void;
   owners: Owner[];
   user: User | null;
+  defaultOwnerId?: string;
 }
 
 export const ChatTab: React.FC<ChatTabProps> = ({
   messages,
   setMessages,
   owners,
-  user
+  user,
+  defaultOwnerId = ''
 }) => {
   const isFarmer = user?.role === 'farmer';
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(owners[0]?.id || '1');
+  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(defaultOwnerId || owners[0]?.id || '1');
   const [inputText, setInputText] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [chatFilter, setChatFilter] = useState<'all' | 'active' | 'empty'>('all');
   const [mobilePanel, setMobilePanel] = useState<'owners' | 'chat'>(isFarmer ? 'chat' : 'owners');
+
+  useEffect(() => {
+    if (!isFarmer && defaultOwnerId && owners.some(o => o.id === defaultOwnerId)) {
+      setSelectedOwnerId(defaultOwnerId);
+    }
+  }, [defaultOwnerId, isFarmer, owners]);
 
   const selectedOwner = owners.find(o => o.id === selectedOwnerId) || owners[0];
 

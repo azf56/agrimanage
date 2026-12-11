@@ -32,6 +32,8 @@ interface AraziTabProps {
   onOpenDossier?: (land: Land) => void;
   externalEditLand?: Land | null;
   onClearExternalEditLand?: () => void;
+  defaultOwnerId?: string;
+  onSelectDefaultOwner?: (ownerId: string) => void;
 }
 
 export const AraziTab: React.FC<AraziTabProps> = ({
@@ -47,7 +49,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
   onSubTabChange,
   onOpenDossier,
   externalEditLand,
-  onClearExternalEditLand
+  onClearExternalEditLand,
+  defaultOwnerId = '',
+  onSelectDefaultOwner
 }) => {
   const isFarmer = user?.role === 'farmer';
   const [subTab, setSubTabState] = useState<'lands' | 'owners' | 'water'>(
@@ -323,7 +327,8 @@ export const AraziTab: React.FC<AraziTabProps> = ({
               onClick={() => {
                 setEditingLand(null);
                 setLandForm({
-                  name: '', areaHectares: 1.0, ownerId: owners[0]?.id || '',
+                  name: '', areaHectares: 1.0, ownerId: defaultOwnerId || '',
+                  farmerId: defaultOwnerId || '',
                   waterSourceId: waterSources[0]?.id || '',
                   pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
                   plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
@@ -356,7 +361,18 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             <button
               onClick={() => {
                 setEditingWater(null);
-                setWaterForm({ name: '', wellDepth: 100, flowRate: '۳۰ لیتر بر ثانیه', waterEc: '۲.۵', waterPh: '۷.۶', waterSar: '۳.۰', latitude: 35.116, longitude: 57.181 });
+                setWaterForm({
+                  name: '',
+                  wellDepth: 100,
+                  flowRate: '۳۰ لیتر بر ثانیه',
+                  waterEc: '۲.۵',
+                  waterPh: '۷.۶',
+                  waterSar: '۳.۰',
+                  latitude: 35.116,
+                  longitude: 57.181,
+                  osmUrl: '',
+                  wellMapUrl: ''
+                });
                 setShowWaterModal(true);
               }}
               className="w-full sm:w-auto justify-center bg-teal-700 hover:bg-teal-800 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition whitespace-nowrap"
@@ -486,15 +502,38 @@ export const AraziTab: React.FC<AraziTabProps> = ({
             {filteredOwners.map(owner => {
               const ownerLands = lands.filter(l => l.ownerId === owner.id || (l as any).farmerId === owner.id);
               const totalArea = ownerLands.reduce((acc, l) => acc + (Number(l.areaHectares) || Number(l.area) || 0), 0);
+              const isDefaultOwner = Boolean(defaultOwnerId && owner.id === defaultOwnerId);
 
               return (
-                <div key={owner.id} className="bg-white rounded-3xl border border-gray-100 p-5 shadow-sm hover:border-blue-200 transition flex flex-col justify-between group">
+                <div
+                  key={owner.id}
+                  className={`bg-white rounded-3xl border p-5 shadow-sm transition flex flex-col justify-between group ${
+                    isDefaultOwner
+                      ? 'border-emerald-400 ring-1 ring-emerald-200'
+                      : 'border-gray-100 hover:border-blue-200'
+                  }`}
+                >
                   <div>
                     <div className="flex justify-between items-start mb-3">
-                      <div className="p-3 bg-blue-50 text-blue-800 rounded-2xl group-hover:scale-105 transition">
-                        <Users className="w-5 h-5" />
+                      <div className={`p-3 rounded-2xl group-hover:scale-105 transition ${isDefaultOwner ? 'bg-emerald-700 text-white' : 'bg-blue-50 text-blue-800'}`}>
+                        {isDefaultOwner ? <UserCheck className="w-5 h-5" /> : <Users className="w-5 h-5" />}
                       </div>
                       <div className="flex items-center gap-1.5">
+                        {onSelectDefaultOwner && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectDefaultOwner(isDefaultOwner ? '' : owner.id)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition flex items-center gap-1 whitespace-nowrap ${
+                              isDefaultOwner
+                                ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
+                            }`}
+                            title={isDefaultOwner ? 'حذف از حالت باغدار پیش‌فرض' : 'تنظیم به‌عنوان باغدار پیش‌فرض در همه فرم‌ها'}
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>{isDefaultOwner ? 'پیش‌فرض فعال' : 'انتخاب پیش‌فرض'}</span>
+                          </button>
+                        )}
                         <button 
                           onClick={() => {
                             setEditingOwner(owner);
@@ -583,7 +622,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                           onClick={() => {
                             setEditingLand(null);
                             setLandForm({
-                              name: '', areaHectares: 1.0, ownerId: owner.id,
+                              name: '', areaHectares: 1.0, ownerId: owner.id, farmerId: owner.id,
                               waterSourceId: waterSources[0]?.id || '',
                               pistachioRootstock: 'پیوند اکبری روی پایه بادامی',
                               plantingYear: 1390, irrigationSystem: 'قطره‌ای تحت فشار',
@@ -633,7 +672,10 @@ export const AraziTab: React.FC<AraziTabProps> = ({
       {/* Water Sources List */}
       {subTab === 'water' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredWater.map(water => (
+          {filteredWater.map(water => {
+            const connectedLands = lands.filter(l => l.waterSourceId === water.id);
+            const hasCoords = Boolean(Number(water.latitude) && Number(water.longitude));
+            return (
             <div key={water.id} className="bg-white rounded-3xl border border-gray-100 p-5 shadow-sm hover:border-blue-200 transition flex flex-col justify-between">
               <div>
                 <div className="flex justify-between items-start mb-3">
@@ -645,10 +687,15 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                       <button 
                         onClick={() => {
                           setEditingWater(water);
-                          setWaterForm(water);
+                          setWaterForm({
+                            ...water,
+                            latitude: water.latitude ?? 35.116,
+                            longitude: water.longitude ?? 57.181
+                          });
                           setShowWaterModal(true);
                         }}
                         className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition"
+                        title="ویرایش منبع آب و موقعیت"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
@@ -659,6 +706,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                           }
                         }}
                         className="p-1.5 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition"
+                        title="حذف"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -670,7 +718,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 <div className="space-y-1.5 text-xs text-gray-600 bg-gray-50/70 p-3 rounded-2xl border border-gray-100 mt-3">
                   <div className="flex justify-between">
                     <span className="text-gray-400">عمق چاه:</span>
-                    <span className="font-bold text-gray-800">{water.wellDepth || '---'} متر</span>
+                    <span className="font-bold text-gray-800 tabular-nums">{water.wellDepth || '---'} متر</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">دبی خروجی:</span>
@@ -678,12 +726,33 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">شوری (EC) و pH:</span>
-                    <span className="font-bold text-blue-700">EC: {water.waterEc || '---'} | pH: {water.waterPh || '---'}</span>
+                    <span className="font-bold text-blue-700 tabular-nums">EC: {water.waterEc || '---'} · pH: {water.waterPh || '---'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">باغات متصل:</span>
+                    <span className="font-bold text-emerald-700 tabular-nums">{toPersianNumbers(connectedLands.length)} قطعه</span>
                   </div>
                 </div>
               </div>
+
+              <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
+                {hasCoords ? (
+                  <>
+                    <span className="flex items-center gap-1 font-mono tabular-nums">
+                      <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                      {Number(water.latitude).toFixed(4)}, {Number(water.longitude).toFixed(4)}
+                    </span>
+                    <span className="text-blue-700 font-bold">ثبت شده روی نقشه</span>
+                  </>
+                ) : (
+                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" /> موقعیت جغرافیایی ثبت نشده
+                  </span>
+                )}
+              </div>
             </div>
-          ))}
+            );
+          })}
           {filteredWater.length === 0 && (
             <div className="col-span-full py-16 text-center text-gray-400 border-2 border-dashed rounded-3xl">
               هیچ منبع آبی ثبت نشده است.
@@ -694,18 +763,18 @@ export const AraziTab: React.FC<AraziTabProps> = ({
 
       {/* Modal: Land */}
       {showLandModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-6 md:p-8 my-8">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6">
-              <h3 className="text-lg font-black text-gray-800">
+        <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-2xl w-full h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-gray-100 shrink-0 bg-white">
+              <h3 className="text-base sm:text-lg font-black text-gray-800">
                 {editingLand ? 'ویرایش قطعه باغ پسته' : 'ثبت قطعه باغ پسته جدید'}
               </h3>
-              <button onClick={() => setShowLandModal(false)} className="p-2 text-gray-400 hover:text-gray-600">
+              <button onClick={() => setShowLandModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveLand} className="space-y-4">
+            <form id="land-entry-form" onSubmit={handleSaveLand} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">نام یا عنوان باغ *</label>
@@ -1019,22 +1088,24 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 />
               </div>
 
-              <div className="flex gap-3 pt-4 border-t border-gray-100">
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
-                >
-                  {editingLand ? 'ذخیره تغییرات باغ' : 'ثبت قطعه باغ'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowLandModal(false)}
-                  className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-200 transition text-xs"
-                >
-                  انصراف
-                </button>
-              </div>
             </form>
+
+            <div className="flex gap-3 px-5 sm:px-6 py-3.5 border-t border-gray-100 bg-gray-50/90 shrink-0">
+              <button
+                type="submit"
+                form="land-entry-form"
+                className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-md transition text-xs"
+              >
+                {editingLand ? 'ذخیره تغییرات باغ' : 'ثبت قطعه باغ'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLandModal(false)}
+                className="px-6 bg-white border border-gray-200 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-100 transition text-xs"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1124,36 +1195,41 @@ export const AraziTab: React.FC<AraziTabProps> = ({
 
       {/* Modal: Water Source */}
       {showWaterModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6">
-              <h3 className="text-lg font-black text-gray-800">
-                {editingWater ? 'ویرایش مشخصات منبع آب' : 'ثبت چاه موتور / منبع آب'}
-              </h3>
-              <button onClick={() => setShowWaterModal(false)} className="p-2 text-gray-400 hover:text-gray-600">
+        <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-2xl w-full h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-gray-100 shrink-0 bg-white">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-gray-800">
+                  {editingWater ? 'ویرایش مشخصات منبع آب و موقعیت چاه' : 'ثبت چاه موتور / منبع آب جدید'}
+                </h3>
+                <p className="text-[11px] text-gray-500 font-bold mt-0.5">
+                  ثبت مشخصات فنی، کیفیت آب و موقعیت مکانی دقیق چاه روی نقشه
+                </p>
+              </div>
+              <button onClick={() => setShowWaterModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveWater} className="space-y-4">
+            <form id="water-entry-form" onSubmit={handleSaveWater} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">نام یا شماره چاه موتور *</label>
                 <input
                   required
                   type="text"
                   placeholder="مثال: چاه موتور شماره ۱ دشت سبز"
-                  className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500"
                   value={waterForm.name || ''}
                   onChange={e => setWaterForm({ ...waterForm, name: e.target.value })}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">عمق چاه (متر)</label>
                   <input
                     type="number"
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-teal-500"
                     value={waterForm.wellDepth || ''}
                     onChange={e => setWaterForm({ ...waterForm, wellDepth: parseFloat(e.target.value) || undefined })}
                   />
@@ -1162,59 +1238,76 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                   <label className="text-xs font-black text-gray-700 mb-1 block">دبی (لیتر/ثانیه)</label>
                   <input
                     type="text"
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500"
                     value={waterForm.flowRate || ''}
                     onChange={e => setWaterForm({ ...waterForm, flowRate: e.target.value })}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="text-[10px] font-black text-gray-700 mb-1 block">شوری EC (dS/m)</label>
+                  <label className="text-[11px] font-black text-gray-700 mb-1 block">شوری EC (dS/m)</label>
                   <input
                     type="text"
-                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-teal-500"
                     value={waterForm.waterEc || ''}
                     onChange={e => setWaterForm({ ...waterForm, waterEc: e.target.value })}
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-black text-gray-700 mb-1 block">اسیدیته pH</label>
+                  <label className="text-[11px] font-black text-gray-700 mb-1 block">اسیدیته pH</label>
                   <input
                     type="text"
-                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-teal-500"
                     value={waterForm.waterPh || ''}
                     onChange={e => setWaterForm({ ...waterForm, waterPh: e.target.value })}
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-black text-gray-700 mb-1 block">SAR</label>
+                  <label className="text-[11px] font-black text-gray-700 mb-1 block">SAR</label>
                   <input
                     type="text"
-                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold font-mono outline-none focus:ring-2 focus:ring-teal-500"
                     value={waterForm.waterSar || ''}
                     onChange={e => setWaterForm({ ...waterForm, waterSar: e.target.value })}
                   />
                 </div>
               </div>
 
-              <div className="flex gap-3 pt-4 border-t border-gray-100">
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
-                >
-                  ذخیره منبع آب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowWaterModal(false)}
-                  className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-200 transition text-xs"
-                >
-                  انصراف
-                </button>
+              {/* Map Location Picker for Water Source (identical workflow to Land modal) */}
+              <div className="pt-2">
+                <OSMMapPicker
+                  inline={true}
+                  title="انتخاب موقعیت چاه موتور / منبع آب روی نقشه OpenStreetMap"
+                  initialLat={Number(waterForm.latitude) || 35.116}
+                  initialLng={Number(waterForm.longitude) || 57.181}
+                  onLocationChange={(lat, lng, url) =>
+                    setWaterForm(prev => ({ ...prev, latitude: lat, longitude: lng, osmUrl: url, wellMapUrl: url }))
+                  }
+                  onSelect={({ lat, lng, url }) =>
+                    setWaterForm(prev => ({ ...prev, latitude: lat, longitude: lng, osmUrl: url, wellMapUrl: url }))
+                  }
+                />
               </div>
             </form>
+
+            <div className="flex gap-3 px-5 sm:px-6 py-3.5 border-t border-gray-100 bg-gray-50/90 shrink-0">
+              <button
+                type="submit"
+                form="water-entry-form"
+                className="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-black py-3 rounded-2xl shadow-md transition text-xs"
+              >
+                {editingWater ? 'ذخیره تغییرات منبع آب' : 'ثبت منبع آب و موقعیت چاه'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWaterModal(false)}
+                className="px-6 bg-white border border-gray-200 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-100 transition text-xs"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}
