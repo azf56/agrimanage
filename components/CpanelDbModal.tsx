@@ -49,12 +49,13 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
   const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
   const [loadingSql, setLoadingSql] = useState(false);
 
-  // MySQL Test State
-  const [mysqlHost, setMysqlHost] = useState('localhost');
-  const [mysqlPort, setMysqlPort] = useState('3306');
-  const [mysqlDb, setMysqlDb] = useState('agrimanage_pistachio');
-  const [mysqlUser, setMysqlUser] = useState('cpanel_user');
-  const [mysqlPass, setMysqlPass] = useState('');
+  // Database Engine & Connection Test State (PostgreSQL default)
+  const [dbType, setDbType] = useState<'postgres' | 'mysql'>('postgres');
+  const [dbHost, setDbHost] = useState('localhost');
+  const [dbPort, setDbPort] = useState('5432');
+  const [dbName, setDbName] = useState('mjzgukzg_agrimanage');
+  const [dbUser, setDbUser] = useState('');
+  const [dbPass, setDbPass] = useState('');
   const [testingConnection, setTestingConnection] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
@@ -66,14 +67,14 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
     if (isOpen) {
       setQueueCount(getOfflineQueue().length);
       setDeviceId(getDeviceId());
-      fetchSqlSchema();
+      fetchSqlSchema(dbType);
     }
-  }, [isOpen]);
+  }, [isOpen, dbType]);
 
-  const fetchSqlSchema = async () => {
+  const fetchSqlSchema = async (dialect: 'postgres' | 'mysql' = dbType) => {
     setLoadingSql(true);
     try {
-      const res = await fetch('/api/database/sql-schema');
+      const res = await fetch(`/api/database/sql-schema?dialect=${dialect}`);
       if (res.ok) {
         const text = await res.text();
         setSqlSchema(text);
@@ -83,6 +84,12 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
     } finally {
       setLoadingSql(false);
     }
+  };
+
+  const handleDbTypeChange = (nextType: 'postgres' | 'mysql') => {
+    setDbType(nextType);
+    setDbPort(nextType === 'postgres' ? '5432' : '3306');
+    setTestResult(null);
   };
 
   const handleCopySql = () => {
@@ -96,27 +103,28 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
     const element = document.createElement('a');
     const file = new Blob([sqlSchema], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
-    element.download = 'cpanel_pistachio_schema.sql';
+    element.download = dbType === 'postgres' ? 'cpanel_postgres_schema.sql' : 'cpanel_schema.sql';
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
   };
 
-  const handleTestMysql = async (e: React.FormEvent) => {
+  const handleTestDbConnection = async (e: React.FormEvent) => {
     e.preventDefault();
     setTestingConnection(true);
     setTestResult(null);
 
+    const endpoint = dbType === 'postgres' ? '/api/database/test-postgres' : '/api/database/test-mysql';
     try {
-      const res = await fetch('/api/database/test-mysql', {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          host: mysqlHost,
-          port: mysqlPort,
-          database: mysqlDb,
-          user: mysqlUser,
-          password: mysqlPass
+          host: dbHost,
+          port: dbPort,
+          database: dbName,
+          user: dbUser,
+          password: dbPass
         })
       });
 
@@ -124,7 +132,10 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
       if (res.ok && data.success) {
         setTestResult({ success: true, message: data.message });
       } else {
-        setTestResult({ success: false, message: data.error || 'خطا در برقراری اتصال با سرور MySQL' });
+        setTestResult({
+          success: false,
+          message: data.error || `خطا در برقراری اتصال با سرور ${dbType === 'postgres' ? 'PostgreSQL' : 'MySQL'}`
+        });
       }
     } catch (err: any) {
       setTestResult({ success: false, message: err.message || 'عدم دسترسی به سرور API' });
@@ -169,7 +180,7 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
             }`}
           >
             <Server className="w-4 h-4" />
-            اسکریپت پایگاه داده cPanel (phpMyAdmin)
+            اسکریپت پایگاه داده (PostgreSQL / MySQL)
           </button>
 
           <button
@@ -181,7 +192,7 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
             }`}
           >
             <Database className="w-4 h-4" />
-            تست اتصال MySQL
+            تست اتصال دیتابیس
           </button>
 
           <button
@@ -232,22 +243,57 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
           {/* TAB 1: SQL Schema for cPanel */}
           {activeTab === 'sql' && (
             <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDbTypeChange('postgres')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
+                    dbType === 'postgres'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  PostgreSQL (پورت ۵۴۳۲ - پیش‌فرض)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDbTypeChange('mysql')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
+                    dbType === 'mysql'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  MySQL (پورت ۳۳۰۶)
+                </button>
+              </div>
+
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-xs text-emerald-900 space-y-2">
                 <div className="flex items-center gap-2 font-black text-sm text-emerald-950">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  دستورالعمل استقرار در هاست اشتراکی cPanel:
+                  {dbType === 'postgres'
+                    ? 'دستورالعمل اتصال به PostgreSQL در cPanel (ساخت خودکار جداول):'
+                    : 'دستورالعمل استقرار MySQL در هاست اشتراکی cPanel:'}
                 </div>
-                <ol className="list-decimal list-inside space-y-1.5 pr-2 text-gray-700 leading-relaxed font-medium">
-                  <li>وارد کنترل‌پنل <strong>cPanel</strong> هاست خود شوید و به بخش <strong>MySQL Databases</strong> بروید.</li>
-                  <li>یک پایگاه‌داده جدید (مثلاً <code className="bg-white px-1.5 py-0.5 rounded border">agrimanage_pistachio</code>) و یک کاربر بسازید و تمام دسترسی‌ها (ALL PRIVILEGES) را بدهید.</li>
-                  <li>وارد بخش <strong>phpMyAdmin</strong> شده، دیتابیس خود را انتخاب کرده و اسکریپت SQL زیر را در تب <strong>SQL</strong> یا از طریق <strong>Import</strong> اجرا کنید.</li>
-                </ol>
+                {dbType === 'postgres' ? (
+                  <ol className="list-decimal list-inside space-y-1.5 pr-2 text-gray-700 leading-relaxed font-medium">
+                    <li>در cPanel به بخش <strong>PostgreSQL Databases</strong> بروید و مطمئن شوید کاربر دیتابیس به پایگاه‌داده <code className="bg-white px-1.5 py-0.5 rounded border">mjzgukzg_agrimanage</code> متصل است.</li>
+                    <li>در بخش <strong>Setup Node.js App</strong> متغیرهای <code className="bg-white px-1.5 py-0.5 rounded border">PGHOST=localhost</code>، <code className="bg-white px-1.5 py-0.5 rounded border">PGPORT=5432</code>، <code className="bg-white px-1.5 py-0.5 rounded border">PGDATABASE=mjzgukzg_agrimanage</code>، <code className="bg-white px-1.5 py-0.5 rounded border">PGUSER</code> و <code className="bg-white px-1.5 py-0.5 rounded border">PGPASSWORD</code> را ثبت و برنامه را <strong>Restart</strong> کنید.</li>
+                    <li>جداول به صورت خودکار در اولین اتصال ساخته می‌شوند (در صورت تمایل می‌توانید اسکریپت زیر را در <strong>phpPgAdmin</strong> نیز اجرا کنید).</li>
+                  </ol>
+                ) : (
+                  <ol className="list-decimal list-inside space-y-1.5 pr-2 text-gray-700 leading-relaxed font-medium">
+                    <li>وارد کنترل‌پنل <strong>cPanel</strong> هاست خود شوید و به بخش <strong>MySQL Databases</strong> بروید.</li>
+                    <li>یک پایگاه‌داده و کاربر بسازید و دسترسی کامل (ALL PRIVILEGES) را بدهید.</li>
+                    <li>وارد بخش <strong>phpMyAdmin</strong> شده و اسکریپت SQL زیر را اجرا کنید.</li>
+                  </ol>
+                )}
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
                   <Code className="w-4 h-4 text-gray-500" />
-                  محتوای فایل <code className="bg-gray-100 px-2 py-0.5 rounded text-gray-800">cpanel_schema.sql</code> (UTF8mb4 Persian):
+                  محتوای فایل <code className="bg-gray-100 px-2 py-0.5 rounded text-gray-800">{dbType === 'postgres' ? 'cpanel_postgres_schema.sql' : 'cpanel_schema.sql'}</code>:
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -275,29 +321,54 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: MySQL Connection Tester */}
+          {/* TAB 2: PostgreSQL / MySQL Connection Tester */}
           {activeTab === 'mysql_test' && (
             <div className="space-y-6 max-w-xl mx-auto">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDbTypeChange('postgres')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                    dbType === 'postgres'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  PostgreSQL (پورت ۵۴۳۲)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDbTypeChange('mysql')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                    dbType === 'mysql'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  MySQL (پورت ۳۳۰۶)
+                </button>
+              </div>
+
               <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-900 space-y-1">
                 <p className="font-bold flex items-center gap-2">
                   <Globe className="w-4 h-4 text-blue-600" />
-                  آزمایش ارتباط زنده با سرور دیتابیس MySQL cPanel
+                  آزمایش ارتباط زنده با سرور دیتابیس {dbType === 'postgres' ? 'PostgreSQL' : 'MySQL'} cPanel
                 </p>
                 <p className="text-gray-600">
-                  اگر می‌خواهید بک‌اند مستقیماً به دیتابیس هاست متصل شود، آدرس سرور و اطلاعات لاگین دیتابیس را وارد کرده و دکمه تست را فشار دهید. (نکته: در صورت خطای اتصال، IP سرور را در بخش Remote MySQL سی‌پنل اضافه فرمایید).
+                  اطلاعات پایگاه داده را وارد کنید و دکمه تست اتصال را بزنید. برای اتصال دائمی، همین مقادیر را در متغیرهای محیطی Setup Node.js App ثبت نمایید.
                 </p>
               </div>
 
-              <form onSubmit={handleTestMysql} className="space-y-4">
+              <form onSubmit={handleTestDbConnection} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">آدرس سرور MySQL (Host / IP)</label>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">آدرس سرور (Host)</label>
                     <input
                       type="text"
                       dir="ltr"
-                      value={mysqlHost}
-                      onChange={e => setMysqlHost(e.target.value)}
-                      placeholder="مثال: mysql.yourdomain.com یا localhost"
+                      value={dbHost}
+                      onChange={e => setDbHost(e.target.value)}
+                      placeholder="localhost"
                       className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500"
                       required
                     />
@@ -307,9 +378,9 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                     <input
                       type="number"
                       dir="ltr"
-                      value={mysqlPort}
-                      onChange={e => setMysqlPort(e.target.value)}
-                      placeholder="3306"
+                      value={dbPort}
+                      onChange={e => setDbPort(e.target.value)}
+                      placeholder={dbType === 'postgres' ? '5432' : '3306'}
                       className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500"
                       required
                     />
@@ -321,9 +392,9 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                   <input
                     type="text"
                     dir="ltr"
-                    value={mysqlDb}
-                    onChange={e => setMysqlDb(e.target.value)}
-                    placeholder="cpaneluser_agrimanage"
+                    value={dbName}
+                    onChange={e => setDbName(e.target.value)}
+                    placeholder="mjzgukzg_agrimanage"
                     className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500"
                     required
                   />
@@ -335,9 +406,9 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                     <input
                       type="text"
                       dir="ltr"
-                      value={mysqlUser}
-                      onChange={e => setMysqlUser(e.target.value)}
-                      placeholder="cpaneluser_dbuser"
+                      value={dbUser}
+                      onChange={e => setDbUser(e.target.value)}
+                      placeholder="mjzgukzg_dbuser"
                       className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500"
                       required
                     />
@@ -347,8 +418,8 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                     <input
                       type="password"
                       dir="ltr"
-                      value={mysqlPass}
-                      onChange={e => setMysqlPass(e.target.value)}
+                      value={dbPass}
+                      onChange={e => setDbPass(e.target.value)}
                       placeholder="••••••••"
                       className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500"
                     />
@@ -361,7 +432,9 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                   className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
                 >
                   <RefreshCw className={`w-4 h-4 ${testingConnection ? 'animate-spin' : ''}`} />
-                  {testingConnection ? 'در حال برقراری اتصال با MySQL...' : 'تست زنده اتصال به هاست cPanel'}
+                  {testingConnection
+                    ? `در حال برقراری اتصال با ${dbType === 'postgres' ? 'PostgreSQL' : 'MySQL'}...`
+                    : `تست زنده اتصال به ${dbType === 'postgres' ? 'PostgreSQL' : 'MySQL'}`}
                 </button>
               </form>
 
@@ -665,7 +738,7 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                   </div>
                   <button
                     onClick={() => {
-                      const cfg = `Node.js Version: 20.x (or 18.x)\nApplication Mode: Production\nApplication Root: repositories/agrimanage\nApplication URL: avinia.ir\nApplication Startup File: dist/server.cjs\nEnvironment Variables:\nPORT=3000\nNODE_ENV=production\nVITE_API_BASE_URL=https://avinia.ir/api\n`;
+                      const cfg = `Node.js Version: 22.x (or 20.x)\nApplication Mode: Production\nApplication Root: repositories/agrimanage\nApplication URL: avinia.ir\nApplication Startup File: dist/server.cjs\nEnvironment Variables:\nPORT=3000\nNODE_ENV=production\nVITE_API_BASE_URL=https://avinia.ir/api\nPGHOST=localhost\nPGPORT=5432\nPGDATABASE=mjzgukzg_agrimanage\nPGUSER=YOUR_PG_USER\nPGPASSWORD=YOUR_PG_PASSWORD\nPGSSL=false\n`;
                       navigator.clipboard.writeText(cfg);
                       setCopiedNodeConfig(true);
                       setTimeout(() => setCopiedNodeConfig(false), 2500);

@@ -2,7 +2,9 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import mysql from 'mysql2/promise';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool as MySqlPool, RowDataPacket } from 'mysql2/promise';
+import { Pool as PgPool } from 'pg';
+import bcrypt from 'bcryptjs';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -10,6 +12,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { defaultLookupItems } from './defaultLookups';
 import { standardStoreProducts, matchProductsForTask } from './storeCatalogService';
+import { POSTGRES_BOOTSTRAP_SQL } from './postgresSchemaInit';
 import {
   generateVisitRecommendation,
   extractLabSheetFromDocument,
@@ -378,8 +381,10 @@ function saveLocalStore() {
 loadLocalStore();
 
 // =========================================================================
-// اتصال واقعی به پایگاه‌داده MySQL با Connection Pool و Fallback خودکار به JSON
+// اتصال واقعی به پایگاه‌داده PostgreSQL (اولویت اول) یا MySQL با Fallback خودکار به JSON
 // =========================================================================
+
+type ActiveDbEngine = 'postgresql' | 'mysql' | 'json';
 
 interface ColumnMeta {
   dataType: string;
@@ -388,7 +393,7 @@ interface ColumnMeta {
 }
 
 // جدول‌های مجاز جهت جلوگیری از SQL Injection
-const MYSQL_CORE_TABLES: ReadonlyArray<keyof AppDataStore> = [
+const CORE_TABLES: ReadonlyArray<keyof AppDataStore> = [
   'users',
   'owners',
   'water_sources',
@@ -404,9 +409,10 @@ const MYSQL_CORE_TABLES: ReadonlyArray<keyof AppDataStore> = [
   'consultations'
 ];
 
-// ستون‌های بولی که در MySQL به صورت TINYINT(1) ذخیره می‌شوند
+// ستون‌های بولی
 const BOOLEAN_COLUMNS = new Set([
   'is_active',
+  'is_first_login',
   'is_deleted',
   'lab_sample_taken',
   'is_approved',
@@ -416,7 +422,7 @@ const BOOLEAN_COLUMNS = new Set([
   'is_read'
 ]);
 
-// ستون‌های عددی که خروجی DECIMAL در mysql2 به صورت رشته برمی‌گرداند
+// ستون‌های عددی که درایورها برای DECIMAL/NUMERIC ممکن است به صورت رشته برگردانند
 const NUMERIC_COLUMNS = new Set([
   'area_hectares',
   'well_depth',
@@ -438,16 +444,42 @@ const NUMERIC_COLUMNS = new Set([
   'leaf_zn',
   'leaf_b',
   'display_order',
+  'sort_order',
   'version',
-  'cost'
+  'cost',
+  'timestamp'
 ]);
 
-let mysqlPool: Pool | null = null;
+const JSON_COLUMNS = new Set(['prior_history', 'attachment']);
+
+let activeDbEngine: ActiveDbEngine = 'json';
+let pgPool: PgPool | null = null;
+let mysqlPool: MySqlPool | null = null;
+let isPostgresConnected = false;
 let isMySQLConnected = false;
-let mysqlLastError: string | null = null;
+let activeDbName: string | null = null;
+let dbLastError: string | null = null;
 const dbSchemaCache = new Map<string, Map<string, ColumnMeta>>();
 
-// تبدیل ارقام فارسی/عربی به انگلیسی برای فیلدهای عددی MySQL
+function quoteIdent(ident: string, engine: 'postgresql' | 'mysql'): string {
+  return engine === 'postgresql' ? `"${ident}"` : `\`${ident}\``;
+}
+
+function isBcryptHash(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return /^\$2[aby]\$\d{2}\$/.test(value);
+}
+
+function stripSensitiveUserFields(table: keyof AppDataStore, record: Record<string, any>): Record<string, any> {
+  if (table !== 'users') return record;
+  const cleaned = { ...record };
+  delete cleaned.password;
+  delete cleaned.passwordHash;
+  delete cleaned.password_hash;
+  return cleaned;
+}
+
+// تبدیل ارقام فارسی/عربی به انگلیسی برای فیلدهای عددی دیتابیس
 function toEnglishDigits(value: string): string {
   return value
     .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
@@ -464,27 +496,200 @@ function toCamelCase(key: string): string {
   return key.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
 }
 
-// فرمت تاریخ برای ستون‌های TIMESTAMP / DATETIME در MySQL
-function formatMySQLTimestamp(value: unknown): string | null {
+// فرمت تاریخ برای ستون‌های TIMESTAMP / TIMESTAMPTZ / DATETIME
+function formatSqlTimestamp(value: unknown, engine: 'postgresql' | 'mysql'): string | null {
   if (!value) return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 19).replace('T', ' ');
+    return engine === 'postgresql'
+      ? value.toISOString()
+      : value.toISOString().slice(0, 19).replace('T', ' ');
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(trimmed)) {
+      if (engine === 'postgresql') {
+        const parsed = new Date(trimmed.replace(' ', 'T'));
+        return !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : trimmed;
+      }
       return trimmed.slice(0, 19).replace('T', ' ');
     }
     const parsed = new Date(trimmed);
     if (!Number.isNaN(parsed.getTime()) && /^\d{4}-/.test(trimmed)) {
-      return parsed.toISOString().slice(0, 19).replace('T', ' ');
+      return engine === 'postgresql'
+        ? parsed.toISOString()
+        : parsed.toISOString().slice(0, 19).replace('T', ' ');
     }
   }
   return null;
 }
 
+function isTimestampColumnType(dataType: string): boolean {
+  return dataType.includes('timestamp') || dataType === 'datetime';
+}
+
+function isIntegerColumnType(dataType: string): boolean {
+  return ['int', 'integer', 'tinyint', 'smallint', 'mediumint', 'bigint'].includes(dataType);
+}
+
+function isDecimalColumnType(dataType: string): boolean {
+  return ['decimal', 'numeric', 'float', 'double', 'real', 'double precision'].includes(dataType);
+}
+
+// بررسی و ساخت خودکار ساختار جداول در PostgreSQL
+async function loadAndEnsurePostgresSchema(pool: PgPool): Promise<void> {
+  // ایجاد خودکار تمام جداول پایه در صورت نبود (Idempotent)
+  await pool.query(POSTGRES_BOOTSTRAP_SQL);
+
+  const fetchColumns = async () => {
+    dbSchemaCache.clear();
+    const { rows } = await pool.query(
+      `SELECT table_name, column_name, data_type, is_nullable, column_default
+       FROM information_schema.columns
+       WHERE table_schema = 'public'`
+    );
+    for (const row of rows) {
+      const tableName = String(row.table_name);
+      if (!dbSchemaCache.has(tableName)) {
+        dbSchemaCache.set(tableName, new Map());
+      }
+      dbSchemaCache.get(tableName)!.set(String(row.column_name), {
+        dataType: String(row.data_type).toLowerCase(),
+        isNullable: String(row.is_nullable).toUpperCase() === 'YES',
+        columnDefault: row.column_default !== null && row.column_default !== undefined ? String(row.column_default) : null
+      });
+    }
+  };
+
+  await fetchColumns();
+
+  // اطمینان از وجود ستون‌های کلیدی در صورت ایمپورت اسکیمای قدیمی‌تر
+  let schemaAltered = false;
+  for (const table of CORE_TABLES) {
+    const cols = dbSchemaCache.get(table);
+    if (!cols) continue;
+
+    if (!cols.has('is_deleted')) {
+      try {
+        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "is_deleted" BOOLEAN NOT NULL DEFAULT FALSE`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[PostgreSQL] عدم امکان افزودن ستون is_deleted به جدول ${table}:`, err?.message);
+      }
+    }
+    if (!cols.has('version')) {
+      try {
+        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[PostgreSQL] عدم امکان افزودن ستون version به جدول ${table}:`, err?.message);
+      }
+    }
+    if (!cols.has('updated_at')) {
+      try {
+        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn(`[PostgreSQL] عدم امکان افزودن ستون updated_at به جدول ${table}:`, err?.message);
+      }
+    }
+    if (table === 'lands' && !cols.has('prior_history')) {
+      try {
+        await pool.query(`ALTER TABLE "lands" ADD COLUMN IF NOT EXISTS "prior_history" JSONB DEFAULT NULL`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn('[PostgreSQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
+      }
+    }
+    if (table === 'lab_analyses' && !cols.has('attachment')) {
+      try {
+        await pool.query(`ALTER TABLE "lab_analyses" ADD COLUMN IF NOT EXISTS "attachment" JSONB DEFAULT NULL`);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn('[PostgreSQL] عدم امکان افزودن ستون attachment به جدول lab_analyses:', err?.message);
+      }
+    }
+  }
+
+  if (schemaAltered) {
+    await fetchColumns();
+  }
+}
+
+// راه‌اندازی Connection Pool دیتابیس PostgreSQL
+async function initPostgreSQL(): Promise<boolean> {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const hasPgUrl = Boolean(databaseUrl && /^postgres(ql)?:\/\//i.test(databaseUrl));
+
+  const pgDatabase = (process.env.PGDATABASE || process.env.POSTGRES_DATABASE || process.env.POSTGRES_DB || '').trim();
+  const pgUser = (process.env.PGUSER || process.env.POSTGRES_USER || '').trim();
+  const pgHost = (process.env.PGHOST || process.env.POSTGRES_HOST || 'localhost').trim();
+  const pgPortRaw = process.env.PGPORT || process.env.POSTGRES_PORT || '5432';
+  const pgPort = parseInt(pgPortRaw, 10);
+  const pgPassword = process.env.PGPASSWORD ?? process.env.POSTGRES_PASSWORD ?? '';
+  const pgSslMode = (process.env.PGSSL || process.env.PGSSLMODE || '').trim().toLowerCase();
+
+  const hasDiscreteConfig = Boolean(pgDatabase && pgUser);
+  if (!hasPgUrl && !hasDiscreteConfig) {
+    return false;
+  }
+
+  const sslOption =
+    pgSslMode === 'true' || pgSslMode === 'require' || pgSslMode === '1'
+      ? { rejectUnauthorized: false }
+      : undefined;
+
+  let candidatePool: PgPool | null = null;
+  try {
+    candidatePool = hasPgUrl
+      ? new PgPool({
+          connectionString: databaseUrl,
+          ssl: sslOption,
+          max: 10,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 5000
+        })
+      : new PgPool({
+          host: pgHost,
+          port: Number.isFinite(pgPort) ? pgPort : 5432,
+          database: pgDatabase,
+          user: pgUser,
+          password: pgPassword,
+          ssl: sslOption,
+          max: 10,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 5000
+        });
+
+    const pingRes = await candidatePool.query('SELECT current_database() AS db, version() AS ver');
+    const connectedDb = String(pingRes.rows[0]?.db || pgDatabase || 'postgresql');
+
+    await loadAndEnsurePostgresSchema(candidatePool);
+
+    pgPool = candidatePool;
+    isPostgresConnected = true;
+    activeDbEngine = 'postgresql';
+    activeDbName = connectedDb;
+    dbLastError = null;
+    console.log(`[AgriManage] اتصال به پایگاه‌داده PostgreSQL (${connectedDb}@${pgHost}:${Number.isFinite(pgPort) ? pgPort : 5432}) با موفقیت برقرار شد.`);
+    return true;
+  } catch (err: any) {
+    isPostgresConnected = false;
+    dbLastError = err?.message || 'خطا در برقراری ارتباط با PostgreSQL';
+    if (candidatePool) {
+      try {
+        await candidatePool.end();
+      } catch {
+        // ignore close errors
+      }
+    }
+    pgPool = null;
+    console.warn(`[AgriManage] اتصال به PostgreSQL ناموفق بود (${dbLastError})؛ بررسی گزینه جایگزین انجام می‌شود.`);
+    return false;
+  }
+}
+
 // بررسی ساختار جداول موجود در MySQL و افزودن خودکار ستون‌های Soft Delete و Version در صورت نبود
-async function loadAndEnsureMySQLSchema(pool: Pool): Promise<void> {
+async function loadAndEnsureMySQLSchema(pool: MySqlPool): Promise<void> {
   const fetchColumns = async () => {
     dbSchemaCache.clear();
     const [rows] = await pool.query<RowDataPacket[]>(
@@ -509,7 +714,7 @@ async function loadAndEnsureMySQLSchema(pool: Pool): Promise<void> {
 
   // اطمینان از وجود ستون‌های is_deleted، version و updated_at روی جداول اصلی موجود
   let schemaAltered = false;
-  for (const table of MYSQL_CORE_TABLES) {
+  for (const table of CORE_TABLES) {
     const cols = dbSchemaCache.get(table);
     if (!cols) continue;
 
@@ -565,9 +770,6 @@ async function initMySQL(): Promise<boolean> {
   const port = process.env.MYSQL_PORT ? parseInt(process.env.MYSQL_PORT, 10) : 3306;
 
   if (!host || !database || !user) {
-    isMySQLConnected = false;
-    mysqlLastError = 'متغیرهای محیطی MySQL تنظیم نشده‌اند (حالت Fallback به JSON فعال است).';
-    console.log('[AgriManage] متغیرهای MYSQL تنظیم نشده‌اند؛ سامانه از ذخیره‌ساز JSON (agri_storage.json) استفاده می‌کند.');
     return false;
   }
 
@@ -587,7 +789,6 @@ async function initMySQL(): Promise<boolean> {
       keepAliveInitialDelay: 10000
     });
 
-    // تست واقعی اتصال
     const conn = await pool.getConnection();
     await conn.ping();
     conn.release();
@@ -596,12 +797,14 @@ async function initMySQL(): Promise<boolean> {
 
     mysqlPool = pool;
     isMySQLConnected = true;
-    mysqlLastError = null;
+    activeDbEngine = 'mysql';
+    activeDbName = database;
+    dbLastError = null;
     console.log(`[AgriManage] اتصال به پایگاه‌داده MySQL (${database}@${host}:${port}) با موفقیت برقرار شد.`);
     return true;
   } catch (err: any) {
     isMySQLConnected = false;
-    mysqlLastError = err?.message || 'خطا در برقراری ارتباط با MySQL';
+    dbLastError = err?.message || 'خطا در برقراری ارتباط با MySQL';
     if (mysqlPool) {
       try {
         await mysqlPool.end();
@@ -610,29 +813,54 @@ async function initMySQL(): Promise<boolean> {
       }
       mysqlPool = null;
     }
-    console.warn(`[AgriManage] اتصال به MySQL ناموفق بود (${mysqlLastError})؛ Fallback خودکار به agri_storage.json فعال شد.`);
+    console.warn(`[AgriManage] اتصال به MySQL ناموفق بود (${dbLastError})؛ Fallback خودکار به agri_storage.json فعال شد.`);
     return false;
   }
 }
 
-// بررسی اینکه آیا جدول مورد نظر در MySQL در دسترس است یا خیر
-function canUseMySQLForTable(table: keyof AppDataStore): boolean {
-  return Boolean(isMySQLConnected && mysqlPool && dbSchemaCache.has(table));
+// راه‌اندازی یکپارچه دیتابیس (اولویت: PostgreSQL ← MySQL ← JSON Fallback)
+async function initDatabase(): Promise<ActiveDbEngine> {
+  if (await initPostgreSQL()) {
+    return 'postgresql';
+  }
+  if (await initMySQL()) {
+    return 'mysql';
+  }
+  activeDbEngine = 'json';
+  console.log('[AgriManage] متغیرهای پایگاه‌داده (PostgreSQL/MySQL) تنظیم نشده یا در دسترس نیستند؛ ذخیره‌ساز بومی JSON (agri_storage.json) فعال شد.');
+  return 'json';
 }
 
-// نگاشت نام فیلد ورودی (camelCase یا snake_case) به نام ستون واقعی MySQL
+// بررسی اینکه آیا جدول مورد نظر در دیتابیس فعال (PostgreSQL یا MySQL) در دسترس است یا خیر
+function canUseSqlForTable(table: keyof AppDataStore): boolean {
+  if (activeDbEngine === 'postgresql') {
+    return Boolean(isPostgresConnected && pgPool && dbSchemaCache.has(table));
+  }
+  if (activeDbEngine === 'mysql') {
+    return Boolean(isMySQLConnected && mysqlPool && dbSchemaCache.has(table));
+  }
+  return false;
+}
+
+// نگاشت نام فیلد ورودی (camelCase یا snake_case) به نام ستون واقعی دیتابیس
 function resolveDbColumnName(table: keyof AppDataStore, rawKey: string, cols: Map<string, ColumnMeta>): string | null {
   if (cols.has(rawKey)) return rawKey;
 
-  // نگاشت‌های خاص جهت سازگاری کامل بین فرانت‌اند و اسکیمای MySQL
   if (table === 'lookups' && (rawKey === 'order' || rawKey === 'displayOrder')) {
-    return cols.has('display_order') ? 'display_order' : null;
+    if (cols.has('display_order')) return 'display_order';
+    if (cols.has('sort_order')) return 'sort_order';
+    return null;
   }
   if ((table === 'users' || table === 'lands') && rawKey === 'farmerId') {
     return cols.has('owner_id') ? 'owner_id' : null;
   }
   if (table === 'lands' && rawKey === 'area') {
     return cols.has('area_hectares') ? 'area_hectares' : null;
+  }
+  if (table === 'users' && rawKey === 'password') {
+    if (cols.has('password')) return 'password';
+    if (cols.has('password_hash')) return 'password_hash';
+    return null;
   }
 
   const snake = toSnakeCase(rawKey);
@@ -641,33 +869,51 @@ function resolveDbColumnName(table: keyof AppDataStore, rawKey: string, cols: Ma
   return null;
 }
 
-// پاکسازی و تطبیق نوع داده مقدار ورودی با نوع ستون در MySQL
-function coerceValueForColumn(colName: string, rawValue: any, meta: ColumnMeta): any {
+// پاکسازی و تطبیق نوع داده مقدار ورودی با نوع ستون در PostgreSQL / MySQL
+function coerceValueForColumn(
+  colName: string,
+  rawValue: any,
+  meta: ColumnMeta,
+  engine: 'postgresql' | 'mysql'
+): any {
   if (rawValue === undefined) return undefined;
   if (rawValue === null) return null;
 
-  if (BOOLEAN_COLUMNS.has(colName)) {
-    if (typeof rawValue === 'boolean') return rawValue ? 1 : 0;
-    if (typeof rawValue === 'number') return rawValue ? 1 : 0;
-    if (typeof rawValue === 'string') {
+  if (BOOLEAN_COLUMNS.has(colName) || meta.dataType === 'boolean') {
+    let boolVal = false;
+    if (typeof rawValue === 'boolean') boolVal = rawValue;
+    else if (typeof rawValue === 'number') boolVal = rawValue !== 0;
+    else if (typeof rawValue === 'string') {
       const lower = rawValue.trim().toLowerCase();
-      return lower === '1' || lower === 'true' ? 1 : 0;
+      boolVal = lower === '1' || lower === 'true' || lower === 't' || lower === 'yes';
     }
-    return 0;
+    return meta.dataType === 'boolean' ? boolVal : (boolVal ? 1 : 0);
   }
 
-  if (meta.dataType === 'timestamp' || meta.dataType === 'datetime') {
-    return formatMySQLTimestamp(rawValue);
+  if (meta.dataType === 'jsonb' || meta.dataType === 'json') {
+    if (typeof rawValue === 'string') {
+      try {
+        JSON.parse(rawValue);
+        return rawValue;
+      } catch {
+        return JSON.stringify(rawValue);
+      }
+    }
+    return JSON.stringify(rawValue);
   }
 
-  if (['int', 'tinyint', 'smallint', 'mediumint', 'bigint'].includes(meta.dataType)) {
+  if (isTimestampColumnType(meta.dataType)) {
+    return formatSqlTimestamp(rawValue, engine);
+  }
+
+  if (isIntegerColumnType(meta.dataType)) {
     if (rawValue === '') return null;
     const cleaned = typeof rawValue === 'string' ? toEnglishDigits(rawValue).trim() : rawValue;
     const num = Number(cleaned);
     return Number.isFinite(num) ? Math.round(num) : null;
   }
 
-  if (['decimal', 'float', 'double'].includes(meta.dataType)) {
+  if (isDecimalColumnType(meta.dataType)) {
     if (rawValue === '') return null;
     const cleaned = typeof rawValue === 'string' ? toEnglishDigits(rawValue).trim() : rawValue;
     const num = Number(cleaned);
@@ -681,7 +927,7 @@ function coerceValueForColumn(colName: string, rawValue: any, meta: ColumnMeta):
   return String(rawValue);
 }
 
-// تبدیل ردیف MySQL (snake_case) به آبجکت سازگار با فرانت‌اند (camelCase)
+// تبدیل ردیف دیتابیس (snake_case) به آبجکت سازگار با فرانت‌اند (camelCase)
 function mapDbRowToClientRecord(table: keyof AppDataStore, row: Record<string, any>): Record<string, any> {
   const result: Record<string, any> = {};
 
@@ -690,24 +936,27 @@ function mapDbRowToClientRecord(table: keyof AppDataStore, row: Record<string, a
       continue;
     }
 
-    const camelKey = table === 'lookups' && col === 'display_order' ? 'order' : toCamelCase(col);
+    const camelKey =
+      table === 'lookups' && (col === 'display_order' || col === 'sort_order')
+        ? 'order'
+        : toCamelCase(col);
 
     if (val === null || val === undefined) {
       continue;
     }
 
     if (BOOLEAN_COLUMNS.has(col)) {
-      result[camelKey] = Boolean(Number(val));
+      result[camelKey] = val === true || val === 1 || val === '1' || val === 't' || val === 'true';
     } else if (NUMERIC_COLUMNS.has(col)) {
       const num = Number(val);
       result[camelKey] = Number.isFinite(num) ? num : val;
     } else if (val instanceof Date) {
       result[camelKey] = val.toISOString();
-    } else if (col === 'prior_history' && typeof val === 'string') {
+    } else if (JSON_COLUMNS.has(col) && typeof val === 'string') {
       try {
         result[camelKey] = JSON.parse(val);
       } catch {
-        result[camelKey] = { generalNotes: val };
+        result[camelKey] = col === 'prior_history' ? { generalNotes: val } : val;
       }
     } else if (col === 'latitude' || col === 'longitude') {
       result[camelKey] = String(val);
@@ -727,11 +976,12 @@ function mapDbRowToClientRecord(table: keyof AppDataStore, row: Record<string, a
   return result;
 }
 
-// تبدیل رکورد ورودی (camelCase یا snake_case) به ستون‌های معتبر MySQL
+// تبدیل رکورد ورودی (camelCase یا snake_case) به ستون‌های معتبر دیتابیس
 function mapRecordToDbColumns(
   table: keyof AppDataStore,
   record: Record<string, any>,
-  isInsert: boolean
+  isInsert: boolean,
+  engine: 'postgresql' | 'mysql'
 ): Record<string, any> {
   const cols = dbSchemaCache.get(table);
   if (!cols) return {};
@@ -741,14 +991,22 @@ function mapRecordToDbColumns(
   for (const [rawKey, rawVal] of Object.entries(record || {})) {
     const colName = resolveDbColumnName(table, rawKey, cols);
     if (!colName) continue;
-    // ستون‌های سیستمی جداگانه مدیریت می‌شوند
     if (colName === 'updated_at') continue;
 
-    const meta = cols.get(colName)!;
-    const coerced = coerceValueForColumn(colName, rawVal, meta);
+    // هش امن کلمه عبور کاربران در دیتابیس
+    if (table === 'users' && (colName === 'password' || colName === 'password_hash')) {
+      if (!rawVal || String(rawVal).trim() === '') {
+        continue;
+      }
+      const pwdStr = String(rawVal).trim();
+      dbPayload[colName] = isBcryptHash(pwdStr) ? pwdStr : bcrypt.hashSync(pwdStr, 10);
+      continue;
+    }
 
-    // در صورت نامعتبر بودن تاریخ برای ستون TIMESTAMP، اجازه می‌دهیم MySQL مقدار پیش‌فرض بگذارد
-    if ((meta.dataType === 'timestamp' || meta.dataType === 'datetime') && coerced === null) {
+    const meta = cols.get(colName)!;
+    const coerced = coerceValueForColumn(colName, rawVal, meta, engine);
+
+    if (isTimestampColumnType(meta.dataType) && coerced === null) {
       continue;
     }
     if (coerced !== undefined) {
@@ -763,9 +1021,13 @@ function mapRecordToDbColumns(
         continue;
       }
       if (!meta.isNullable && meta.columnDefault === null && (dbPayload[colName] === undefined || dbPayload[colName] === null)) {
-        if (['varchar', 'text', 'char'].includes(meta.dataType)) {
+        if (table === 'users' && (colName === 'password' || colName === 'password_hash')) {
+          dbPayload[colName] = bcrypt.hashSync('123', 10);
+        } else if (meta.dataType === 'boolean') {
+          dbPayload[colName] = false;
+        } else if (meta.dataType.includes('char') || meta.dataType === 'text') {
           dbPayload[colName] = '';
-        } else if (['int', 'tinyint', 'smallint', 'mediumint', 'bigint', 'decimal', 'float', 'double'].includes(meta.dataType)) {
+        } else if (isIntegerColumnType(meta.dataType) || isDecimalColumnType(meta.dataType)) {
           dbPayload[colName] = 0;
         }
       }
@@ -784,7 +1046,7 @@ function filterActiveJsonRecords(records: any[]): any[] {
 function normalizeRecordKeysForJson(table: keyof AppDataStore, data: Record<string, any>): Record<string, any> {
   const normalized: Record<string, any> = {};
   for (const [key, val] of Object.entries(data || {})) {
-    if (table === 'lookups' && key === 'display_order') {
+    if (table === 'lookups' && (key === 'display_order' || key === 'sort_order')) {
       normalized.order = val;
     } else if (key.includes('_') && key !== 'is_deleted' && key !== 'updated_at') {
       normalized[toCamelCase(key)] = val;
@@ -795,40 +1057,82 @@ function normalizeRecordKeysForJson(table: keyof AppDataStore, data: Record<stri
   return normalized;
 }
 
-// --- توابع لایه دسترسی به داده (MySQL با Fallback خودکار به JSON) ---
+// --- توابع لایه دسترسی به داده (PostgreSQL / MySQL با Fallback خودکار به JSON) ---
 
 // خواندن تمام رکوردهای فعال یک جدول (با فیلتر Soft Delete و پشتیبانی اختیاری از since)
-async function getTableRows(table: keyof AppDataStore, since?: string): Promise<any[]> {
-  if (canUseMySQLForTable(table) && mysqlPool) {
-    try {
-      const cols = dbSchemaCache.get(table)!;
-      const conditions: string[] = [];
-      const params: any[] = [];
+async function getTableRows(table: keyof AppDataStore, since?: string, includeSensitive = false): Promise<any[]> {
+  if (canUseSqlForTable(table)) {
+    const cols = dbSchemaCache.get(table)!;
+    const isDeletedMeta = cols.get('is_deleted');
+    const orderCol = cols.has('display_order') ? 'display_order' : cols.has('sort_order') ? 'sort_order' : null;
 
-      if (cols.has('is_deleted')) {
-        conditions.push('COALESCE(`is_deleted`, 0) = 0');
-      }
-      if (since && cols.has('updated_at')) {
-        const formattedSince = formatMySQLTimestamp(since);
-        if (formattedSince) {
-          conditions.push('`updated_at` >= ?');
-          params.push(formattedSince);
+    if (activeDbEngine === 'postgresql' && pgPool) {
+      try {
+        const conditions: string[] = [];
+        const params: any[] = [];
+
+        if (isDeletedMeta) {
+          conditions.push(
+            isDeletedMeta.dataType === 'boolean'
+              ? 'COALESCE("is_deleted", FALSE) = FALSE'
+              : 'COALESCE("is_deleted", 0) = 0'
+          );
         }
-      }
+        if (since && cols.has('updated_at')) {
+          const formattedSince = formatSqlTimestamp(since, 'postgresql');
+          if (formattedSince) {
+            params.push(formattedSince);
+            conditions.push(`"updated_at" >= $${params.length}`);
+          }
+        }
 
-      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-      const orderClause = cols.has('display_order') ? 'ORDER BY `display_order` ASC' : '';
-      const [rows] = await mysqlPool.query<RowDataPacket[]>(
-        `SELECT * FROM \`${table}\` ${whereClause} ${orderClause}`,
-        params
-      );
-      return rows.map((row) => mapDbRowToClientRecord(table, row));
-    } catch (err: any) {
-      console.warn(`[MySQL] خطا در خواندن جدول ${table}؛ بازگشت به JSON:`, err?.message);
+        const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+        const orderClause = orderCol ? `ORDER BY "${orderCol}" ASC` : '';
+        const { rows } = await pgPool.query(
+          `SELECT * FROM "${table}" ${whereClause} ${orderClause}`,
+          params
+        );
+        return rows.map((row) => {
+          const mapped = mapDbRowToClientRecord(table, row);
+          return includeSensitive ? mapped : stripSensitiveUserFields(table, mapped);
+        });
+      } catch (err: any) {
+        console.warn(`[PostgreSQL] خطا در خواندن جدول ${table}؛ بازگشت به JSON:`, err?.message);
+      }
+    } else if (activeDbEngine === 'mysql' && mysqlPool) {
+      try {
+        const conditions: string[] = [];
+        const params: any[] = [];
+
+        if (isDeletedMeta) {
+          conditions.push('COALESCE(`is_deleted`, 0) = 0');
+        }
+        if (since && cols.has('updated_at')) {
+          const formattedSince = formatSqlTimestamp(since, 'mysql');
+          if (formattedSince) {
+            conditions.push('`updated_at` >= ?');
+            params.push(formattedSince);
+          }
+        }
+
+        const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+        const orderClause = orderCol ? `ORDER BY \`${orderCol}\` ASC` : '';
+        const [rows] = await mysqlPool.query<RowDataPacket[]>(
+          `SELECT * FROM \`${table}\` ${whereClause} ${orderClause}`,
+          params
+        );
+        return rows.map((row) => {
+          const mapped = mapDbRowToClientRecord(table, row);
+          return includeSensitive ? mapped : stripSensitiveUserFields(table, mapped);
+        });
+      } catch (err: any) {
+        console.warn(`[MySQL] خطا در خواندن جدول ${table}؛ بازگشت به JSON:`, err?.message);
+      }
     }
   }
 
-  return filterActiveJsonRecords((localStore as any)[table] || (defaultData as any)[table] || []);
+  const jsonRows = filterActiveJsonRecords((localStore as any)[table] || (defaultData as any)[table] || []);
+  return includeSensitive ? jsonRows : jsonRows.map((row: any) => stripSensitiveUserFields(table, row));
 }
 
 // درج یا به‌روزرسانی رکورد (با مدیریت خودکار updated_at و version)
@@ -841,7 +1145,107 @@ async function upsertTableRecord(
   const id = String(recordId || rawData?.id || Math.random().toString(36).substring(2, 11));
   const nowIso = new Date().toISOString();
 
-  if (canUseMySQLForTable(table) && mysqlPool) {
+  if (canUseSqlForTable(table) && activeDbEngine === 'postgresql' && pgPool) {
+    try {
+      const cols = dbSchemaCache.get(table)!;
+      const hasVersion = cols.has('version');
+      const hasUpdatedAt = cols.has('updated_at');
+      const isDeletedMeta = cols.get('is_deleted');
+      const falseDeletedLit = isDeletedMeta?.dataType === 'boolean' ? 'FALSE' : '0';
+      const falseDeletedVal = isDeletedMeta?.dataType === 'boolean' ? false : 0;
+
+      const existingRes = await pgPool.query(
+        hasVersion
+          ? `SELECT "id", "version" FROM "${table}" WHERE "id" = $1 LIMIT 1`
+          : `SELECT "id" FROM "${table}" WHERE "id" = $1 LIMIT 1`,
+        [id]
+      );
+
+      const exists = existingRes.rows.length > 0;
+
+      if (exists && action === 'update') {
+        const currentVersion = hasVersion ? Number(existingRes.rows[0].version) || 1 : 1;
+        const dbPayload = mapRecordToDbColumns(table, rawData, false, 'postgresql');
+        delete dbPayload.id;
+        delete dbPayload.version;
+        delete dbPayload.is_deleted;
+
+        const setParts: string[] = [];
+        const params: any[] = [];
+
+        for (const [col, val] of Object.entries(dbPayload)) {
+          params.push(val);
+          setParts.push(`"${col}" = $${params.length}`);
+        }
+
+        if (isDeletedMeta) {
+          setParts.push(`"is_deleted" = ${falseDeletedLit}`);
+        }
+        if (hasUpdatedAt) {
+          setParts.push('"updated_at" = NOW()');
+        }
+        if (hasVersion) {
+          setParts.push('"version" = COALESCE("version", 1) + 1');
+        }
+
+        if (setParts.length > 0) {
+          params.push(id);
+          await pgPool.query(`UPDATE "${table}" SET ${setParts.join(', ')} WHERE "id" = $${params.length}`, params);
+        }
+
+        return { id, version: currentVersion + 1, updatedAt: nowIso };
+      }
+
+      // حالت insert یا upsert در PostgreSQL با ON CONFLICT
+      const dbPayload = mapRecordToDbColumns(table, { ...rawData, id }, true, 'postgresql');
+      dbPayload.id = id;
+      if (isDeletedMeta) {
+        dbPayload.is_deleted = falseDeletedVal;
+      }
+      if (hasVersion) {
+        dbPayload.version = Number(rawData?.version) > 0 ? Number(rawData.version) : 1;
+      }
+
+      const colNames = Object.keys(dbPayload);
+      const placeholders = colNames.map((_, i) => `$${i + 1}`).join(', ');
+      const values = colNames.map((c) => dbPayload[c]);
+
+      const updateParts: string[] = [];
+      for (const col of colNames) {
+        if (col === 'id' || col === 'version' || col === 'is_deleted') continue;
+        if (col === 'created_at' && isTimestampColumnType(cols.get(col)?.dataType || '')) continue;
+        // اگر در آپدیت کاربر پسورد جدیدی ارسال نشده، پسورد فعلی دیتابیس حفظ شود
+        if (table === 'users' && (col === 'password' || col === 'password_hash') && !rawData?.password && !rawData?.password_hash) {
+          continue;
+        }
+        updateParts.push(`"${col}" = EXCLUDED."${col}"`);
+      }
+      if (isDeletedMeta) {
+        updateParts.push(`"is_deleted" = ${falseDeletedLit}`);
+      }
+      if (hasUpdatedAt) {
+        updateParts.push('"updated_at" = NOW()');
+      }
+      if (hasVersion) {
+        updateParts.push(`"version" = COALESCE("${table}"."version", 1) + 1`);
+      }
+
+      const conflictClause =
+        updateParts.length > 0
+          ? `ON CONFLICT ("id") DO UPDATE SET ${updateParts.join(', ')}`
+          : 'ON CONFLICT ("id") DO NOTHING';
+
+      const sql = `INSERT INTO "${table}" (${colNames.map((c) => `"${c}"`).join(', ')})
+                   VALUES (${placeholders})
+                   ${conflictClause}`;
+
+      await pgPool.query(sql, values);
+      const nextVersion = exists ? (Number(existingRes.rows[0].version) || 1) + 1 : (Number(dbPayload.version) || 1);
+      return { id, version: nextVersion, updatedAt: nowIso };
+    } catch (err: any) {
+      console.warn(`[PostgreSQL] خطا در ذخیره رکورد در جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  } else if (canUseSqlForTable(table) && activeDbEngine === 'mysql' && mysqlPool) {
     try {
       const cols = dbSchemaCache.get(table)!;
       const hasVersion = cols.has('version');
@@ -859,7 +1263,7 @@ async function upsertTableRecord(
 
       if (exists && action === 'update') {
         const currentVersion = hasVersion ? Number(existingRows[0].version) || 1 : 1;
-        const dbPayload = mapRecordToDbColumns(table, rawData, false);
+        const dbPayload = mapRecordToDbColumns(table, rawData, false, 'mysql');
         delete dbPayload.id;
         delete dbPayload.version;
         delete dbPayload.is_deleted;
@@ -890,8 +1294,7 @@ async function upsertTableRecord(
         return { id, version: currentVersion + 1, updatedAt: nowIso };
       }
 
-      // حالت insert یا upsert (اگر در حالت update رکورد هنوز در دیتابیس نباشد)
-      const dbPayload = mapRecordToDbColumns(table, { ...rawData, id }, true);
+      const dbPayload = mapRecordToDbColumns(table, { ...rawData, id }, true, 'mysql');
       dbPayload.id = id;
       if (hasIsDeleted) {
         dbPayload.is_deleted = 0;
@@ -908,6 +1311,9 @@ async function upsertTableRecord(
       for (const col of colNames) {
         if (col === 'id' || col === 'version' || col === 'is_deleted') continue;
         if (col === 'created_at' && cols.get(col)?.dataType === 'timestamp') continue;
+        if (table === 'users' && (col === 'password' || col === 'password_hash') && !rawData?.password && !rawData?.password_hash) {
+          continue;
+        }
         updateParts.push(`\`${col}\` = VALUES(\`${col}\`)`);
       }
       if (hasIsDeleted) {
@@ -940,9 +1346,15 @@ async function upsertTableRecord(
   let nextVersion = 1;
   if (idx >= 0) {
     nextVersion = (Number(tableArray[idx].version) || 1) + 1;
+    // حفظ رمز عبور قبلی کاربر اگر در sync جدید ارسال نشده باشد
+    const preservedPassword =
+      table === 'users' && !normalizedData.password && tableArray[idx].password
+        ? { password: tableArray[idx].password }
+        : {};
     tableArray[idx] = {
       ...tableArray[idx],
       ...normalizedData,
+      ...preservedPassword,
       id,
       isDeleted: false,
       is_deleted: 0,
@@ -966,12 +1378,40 @@ async function upsertTableRecord(
   return { id, version: nextVersion, updatedAt: nowIso };
 }
 
-// حذف نرم رکورد (Soft Delete: تنظیم is_deleted = 1 و بروزرسانی updated_at و version)
+// حذف نرم رکورد (Soft Delete: تنظیم is_deleted = true/1 و بروزرسانی updated_at و version)
 async function softDeleteTableRecord(table: keyof AppDataStore, recordId: string): Promise<boolean> {
   const id = String(recordId);
   const nowIso = new Date().toISOString();
 
-  if (canUseMySQLForTable(table) && mysqlPool) {
+  if (canUseSqlForTable(table) && activeDbEngine === 'postgresql' && pgPool) {
+    try {
+      const cols = dbSchemaCache.get(table)!;
+      const setParts: string[] = [];
+
+      const isDeletedMeta = cols.get('is_deleted');
+      const isActiveMeta = cols.get('is_active');
+      if (isDeletedMeta) {
+        setParts.push(isDeletedMeta.dataType === 'boolean' ? '"is_deleted" = TRUE' : '"is_deleted" = 1');
+      } else if (isActiveMeta) {
+        setParts.push(isActiveMeta.dataType === 'boolean' ? '"is_active" = FALSE' : '"is_active" = 0');
+      }
+      if (cols.has('updated_at')) {
+        setParts.push('"updated_at" = NOW()');
+      }
+      if (cols.has('version')) {
+        setParts.push('"version" = COALESCE("version", 1) + 1');
+      }
+
+      if (setParts.length > 0) {
+        await pgPool.query(`UPDATE "${table}" SET ${setParts.join(', ')} WHERE "id" = $1`, [id]);
+      } else {
+        await pgPool.query(`DELETE FROM "${table}" WHERE "id" = $1`, [id]);
+      }
+      return true;
+    } catch (err: any) {
+      console.warn(`[PostgreSQL] خطا در حذف نرم رکورد از جدول ${table}؛ بازگشت به JSON:`, err?.message);
+    }
+  } else if (canUseSqlForTable(table) && activeDbEngine === 'mysql' && mysqlPool) {
     try {
       const cols = dbSchemaCache.get(table)!;
       const setParts: string[] = [];
@@ -1020,7 +1460,7 @@ async function softDeleteTableRecord(table: keyof AppDataStore, recordId: string
 async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): Promise<number> {
   if (!Array.isArray(records)) return 0;
 
-  if (canUseMySQLForTable(table) && mysqlPool) {
+  if (canUseSqlForTable(table)) {
     try {
       const incomingIds = new Set<string>();
       for (const rec of records) {
@@ -1032,12 +1472,24 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
 
       // رکوردهای حذف‌شده در کلاینت به صورت Soft Delete علامت‌گذاری می‌شوند
       const cols = dbSchemaCache.get(table)!;
-      if (cols.has('is_deleted')) {
-        const [existingRows] = await mysqlPool.query<RowDataPacket[]>(
-          `SELECT \`id\` FROM \`${table}\` WHERE COALESCE(\`is_deleted\`, 0) = 0`
-        );
-        for (const row of existingRows) {
-          const existingId = String(row.id);
+      const isDeletedMeta = cols.get('is_deleted');
+      if (isDeletedMeta) {
+        let existingIds: string[] = [];
+        if (activeDbEngine === 'postgresql' && pgPool) {
+          const cond =
+            isDeletedMeta.dataType === 'boolean'
+              ? 'COALESCE("is_deleted", FALSE) = FALSE'
+              : 'COALESCE("is_deleted", 0) = 0';
+          const { rows } = await pgPool.query(`SELECT "id" FROM "${table}" WHERE ${cond}`);
+          existingIds = rows.map((r: any) => String(r.id));
+        } else if (activeDbEngine === 'mysql' && mysqlPool) {
+          const [rows] = await mysqlPool.query<RowDataPacket[]>(
+            `SELECT \`id\` FROM \`${table}\` WHERE COALESCE(\`is_deleted\`, 0) = 0`
+          );
+          existingIds = rows.map((r) => String(r.id));
+        }
+
+        for (const existingId of existingIds) {
           if (!incomingIds.has(existingId)) {
             await softDeleteTableRecord(table, existingId);
           }
@@ -1045,7 +1497,7 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
       }
       return records.length;
     } catch (err: any) {
-      console.warn(`[MySQL] خطا در همگام‌سازی دسته‌ای جدول ${table}؛ بازگشت به JSON:`, err?.message);
+      console.warn(`[${activeDbEngine}] خطا در همگام‌سازی دسته‌ای جدول ${table}؛ بازگشت به JSON:`, err?.message);
     }
   }
 
@@ -1059,8 +1511,14 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
     const id = String(rec.id || Math.random().toString(36).substring(2, 11));
     incomingIds.add(id);
     const prev = prevMap.get(id);
+    const normalized = normalizeRecordKeysForJson(table, rec);
+    const preservedPassword =
+      table === 'users' && !normalized.password && prev?.password
+        ? { password: prev.password }
+        : {};
     return {
-      ...normalizeRecordKeysForJson(table, rec),
+      ...normalized,
+      ...preservedPassword,
       id,
       isDeleted: false,
       is_deleted: 0,
@@ -1088,14 +1546,21 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
   return records.length;
 }
 
-// ثبت لاگ همگام‌سازی در جدول sync_logs در صورت اتصال به MySQL
+// ثبت لاگ همگام‌سازی در جدول sync_logs
 async function recordSyncLog(deviceId: string | undefined, syncType: 'push' | 'pull' | 'full', count: number, clientTime?: string) {
-  if (!isMySQLConnected || !mysqlPool || !dbSchemaCache.has('sync_logs')) return;
+  if (!dbSchemaCache.has('sync_logs')) return;
   try {
-    await mysqlPool.query(
-      'INSERT INTO `sync_logs` (`device_id`, `sync_type`, `records_synced`, `client_time`) VALUES (?, ?, ?, ?)',
-      [deviceId || 'web_client', syncType, count, clientTime || new Date().toISOString()]
-    );
+    if (activeDbEngine === 'postgresql' && isPostgresConnected && pgPool) {
+      await pgPool.query(
+        'INSERT INTO "sync_logs" ("device_id", "sync_type", "records_synced", "client_time") VALUES ($1, $2, $3, $4)',
+        [deviceId || 'web_client', syncType, count, clientTime || new Date().toISOString()]
+      );
+    } else if (activeDbEngine === 'mysql' && isMySQLConnected && mysqlPool) {
+      await mysqlPool.query(
+        'INSERT INTO `sync_logs` (`device_id`, `sync_type`, `records_synced`, `client_time`) VALUES (?, ?, ?, ?)',
+        [deviceId || 'web_client', syncType, count, clientTime || new Date().toISOString()]
+      );
+    }
   } catch {
     // خطای لاگ نباید عملیات سینک را متوقف کند
   }
@@ -1168,13 +1633,32 @@ function normalizeTableName(table: string): keyof AppDataStore {
 
 // API Routes
 app.get('/api/status', (req, res) => {
+  const storageMode =
+    activeDbEngine === 'postgresql'
+      ? 'postgresql'
+      : activeDbEngine === 'mysql'
+        ? 'mysql'
+        : 'json_fallback';
+
   res.json({
-    database: isMySQLConnected ? 'mysql' : (isSupabaseConfigured ? 'configured' : 'local_storage'),
-    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
+    database:
+      activeDbEngine === 'postgresql'
+        ? 'postgresql'
+        : activeDbEngine === 'mysql'
+          ? 'mysql'
+          : isSupabaseConfigured
+            ? 'configured'
+            : 'local_storage',
+    storageMode,
+    postgresConnected: isPostgresConnected,
     mysqlConnected: isMySQLConnected,
-    provider: isMySQLConnected
-      ? 'سامانه مدیریت باغات پسته (متصل به پایگاه‌داده MySQL cPanel)'
-      : 'سامانه مدیریت باغات پسته (ذخیره‌ساز بومی پایدار JSON - حالت Fallback)',
+    activeDatabase: activeDbName || undefined,
+    provider:
+      activeDbEngine === 'postgresql'
+        ? `سامانه مدیریت باغات پسته (متصل به پایگاه‌داده PostgreSQL: ${activeDbName || 'mjzgukzg_agrimanage'})`
+        : activeDbEngine === 'mysql'
+          ? `سامانه مدیریت باغات پسته (متصل به پایگاه‌داده MySQL: ${activeDbName || 'cPanel'})`
+          : 'سامانه مدیریت باغات پسته (ذخیره‌ساز بومی پایدار JSON - حالت Fallback)',
     siteTitle: 'سامانه جامع مدیریت باغات پسته',
     themeColor: '#1a5c2a',
     offlineSupported: true,
@@ -1182,9 +1666,17 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// احراز هویت کاربر با MySQL و Fallback خودکار به JSON
+function verifyUserPassword(plain: string, stored: unknown): boolean {
+  if (!plain || typeof stored !== 'string' || !stored) return false;
+  if (isBcryptHash(stored)) {
+    return bcrypt.compareSync(plain, stored);
+  }
+  return plain === stored;
+}
+
+// احراز هویت کاربر با PostgreSQL / MySQL و Fallback خودکار به JSON
 app.post('/api/auth/login', async (req, res) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
   if (!username || !password) {
     return res.status(400).json({ error: 'نام کاربری و کلمه عبور الزامی است.' });
   }
@@ -1193,8 +1685,64 @@ app.post('/api/auth/login', async (req, res) => {
   const trimmedPassword = String(password).trim();
   let user: any = null;
 
-  // ۱. تلاش برای احراز هویت از MySQL
-  if (canUseMySQLForTable('users') && mysqlPool) {
+  const findUserInJson = () =>
+    filterActiveJsonRecords(localStore.users || []).find(
+      (u: any) =>
+        String(u.username || '').toLowerCase() === trimmedUsername.toLowerCase() &&
+        verifyUserPassword(trimmedPassword, u.password || u.passwordHash) &&
+        u.isActive !== false &&
+        Number(u.is_active) !== 0
+    );
+
+  // ۱. احراز هویت از PostgreSQL
+  if (canUseSqlForTable('users') && activeDbEngine === 'postgresql' && pgPool) {
+    try {
+      const cols = dbSchemaCache.get('users')!;
+      const extraConds: string[] = [];
+      const isDeletedMeta = cols.get('is_deleted');
+      const isActiveMeta = cols.get('is_active');
+
+      if (isDeletedMeta) {
+        extraConds.push(
+          isDeletedMeta.dataType === 'boolean'
+            ? 'COALESCE("is_deleted", FALSE) = FALSE'
+            : 'COALESCE("is_deleted", 0) = 0'
+        );
+      }
+      if (isActiveMeta) {
+        extraConds.push(
+          isActiveMeta.dataType === 'boolean'
+            ? 'COALESCE("is_active", TRUE) = TRUE'
+            : 'COALESCE("is_active", 1) = 1'
+        );
+      }
+
+      const extraWhere = extraConds.length > 0 ? ` AND ${extraConds.join(' AND ')}` : '';
+      const { rows } = await pgPool.query(
+        `SELECT * FROM "users" WHERE LOWER("username") = LOWER($1)${extraWhere} LIMIT 1`,
+        [trimmedUsername]
+      );
+
+      if (rows.length > 0) {
+        const storedPwd = rows[0].password ?? rows[0].password_hash;
+        if (verifyUserPassword(trimmedPassword, storedPwd)) {
+          user = mapDbRowToClientRecord('users', rows[0]);
+          // ارتقای خودکار رمزهای قدیمی به هش bcrypt در PostgreSQL
+          if (typeof storedPwd === 'string' && !isBcryptHash(storedPwd)) {
+            const pwdCol = cols.has('password') ? 'password' : cols.has('password_hash') ? 'password_hash' : null;
+            if (pwdCol) {
+              const hashed = bcrypt.hashSync(trimmedPassword, 10);
+              pgPool.query(`UPDATE "users" SET "${pwdCol}" = $1 WHERE "id" = $2`, [hashed, rows[0].id]).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('[PostgreSQL] خطا در احراز هویت از PostgreSQL؛ بازگشت به JSON:', err?.message);
+      user = findUserInJson();
+    }
+  } else if (canUseSqlForTable('users') && activeDbEngine === 'mysql' && mysqlPool) {
+    // ۲. احراز هویت از MySQL
     try {
       const cols = dbSchemaCache.get('users')!;
       const extraConds: string[] = [];
@@ -1203,40 +1751,29 @@ app.post('/api/auth/login', async (req, res) => {
 
       const extraWhere = extraConds.length > 0 ? ` AND ${extraConds.join(' AND ')}` : '';
       const [rows] = await mysqlPool.query<RowDataPacket[]>(
-        `SELECT * FROM \`users\` WHERE LOWER(\`username\`) = LOWER(?) AND \`password\` = ?${extraWhere} LIMIT 1`,
-        [trimmedUsername, trimmedPassword]
+        `SELECT * FROM \`users\` WHERE LOWER(\`username\`) = LOWER(?)${extraWhere} LIMIT 1`,
+        [trimmedUsername]
       );
 
       if (rows.length > 0) {
-        user = mapDbRowToClientRecord('users', rows[0]);
+        const storedPwd = rows[0].password ?? rows[0].password_hash;
+        if (verifyUserPassword(trimmedPassword, storedPwd)) {
+          user = mapDbRowToClientRecord('users', rows[0]);
+        }
       }
     } catch (err: any) {
       console.warn('[MySQL] خطا در احراز هویت از MySQL؛ بازگشت به JSON:', err?.message);
-      // در صورت بروز خطای اتصال، جستجو از فایل JSON انجام می‌شود
-      user = filterActiveJsonRecords(localStore.users || []).find(
-        (u: any) =>
-          String(u.username || '').toLowerCase() === trimmedUsername.toLowerCase() &&
-          String(u.password || '') === trimmedPassword &&
-          u.isActive !== false &&
-          Number(u.is_active) !== 0
-      );
+      user = findUserInJson();
     }
   } else {
-    // ۲. حالت Fallback به فایل JSON
-    user = filterActiveJsonRecords(localStore.users || []).find(
-      (u: any) =>
-        String(u.username || '').toLowerCase() === trimmedUsername.toLowerCase() &&
-        String(u.password || '') === trimmedPassword &&
-        u.isActive !== false &&
-        Number(u.is_active) !== 0
-    );
+    // ۳. حالت Fallback به فایل JSON
+    user = findUserInJson();
   }
 
   if (!user) {
     return res.status(401).json({ error: 'نام کاربری یا کلمه عبور اشتباه است.' });
   }
 
-  // Generate lightweight JWT-like token for mobile & web sessions
   const token = 'agri_' + Buffer.from(`${user.id}:${user.role}:${Date.now()}`).toString('base64');
 
   res.json({
@@ -1247,7 +1784,12 @@ app.post('/api/auth/login', async (req, res) => {
       name: user.name,
       username: user.username,
       role: user.role,
-      ownerId: user.ownerId || user.owner_id || user.farmerId
+      ownerId: user.ownerId || user.owner_id || user.farmerId,
+      isFirstLogin: Boolean(user.isFirstLogin),
+      subscriptionStatus: user.subscriptionStatus || 'none',
+      subscriptionPlan: user.subscriptionPlan || null,
+      subscriptionStartsAt: user.subscriptionStartsAt || null,
+      subscriptionEndsAt: user.subscriptionEndsAt || null
     }
   });
 });
@@ -1306,7 +1848,9 @@ app.get('/api/data', async (req, res) => {
     ]);
 
     // حفظ داده‌های پایه ضروری در صورت خالی بودن جداول اولیه (کاربران / واژگان / انواع عملیات)
-    const safeUsers = users.length > 0 ? users : defaultData.users;
+    const safeUsers = (users.length > 0 ? users : defaultData.users).map((u: any) =>
+      stripSensitiveUserFields('users', u)
+    );
     const safeLookups = lookups.length > 0 ? lookups : defaultData.lookups;
     const safeOpTypes = opTypes.length > 0 ? opTypes : defaultData.op_types;
 
@@ -1333,7 +1877,9 @@ app.get('/api/data', async (req, res) => {
   } catch (err: any) {
     console.error('[API /api/data] خطا در بارگذاری داده‌ها؛ بازگشت به JSON:', err?.message);
     res.json({
-      users: filterActiveJsonRecords(localStore.users || defaultData.users),
+      users: filterActiveJsonRecords(localStore.users || defaultData.users).map((u: any) =>
+        stripSensitiveUserFields('users', u)
+      ),
       owners: filterActiveJsonRecords(localStore.owners || defaultData.owners),
       farmers: filterActiveJsonRecords(localStore.owners || defaultData.owners),
       waterSources: filterActiveJsonRecords(localStore.water_sources || defaultData.water_sources),
@@ -1372,7 +1918,7 @@ app.post('/api/sync/push', async (req, res) => {
     if (!table || !action) continue;
 
     const normKey = normalizeTableName(String(table));
-    if (!MYSQL_CORE_TABLES.includes(normKey)) {
+    if (!CORE_TABLES.includes(normKey)) {
       failedItems.push({ id: String(id || ''), error: `جدول نامعتبر: ${table}` });
       continue;
     }
@@ -1407,11 +1953,12 @@ app.post('/api/sync/push', async (req, res) => {
 
   await recordSyncLog(deviceId, 'push', appliedIds.length, clientTime);
 
+  const storageMode = activeDbEngine === 'json' ? 'json_fallback' : activeDbEngine;
   res.json({
     success: failedItems.length === 0,
     appliedIds,
     failedItems: failedItems.length > 0 ? failedItems : undefined,
-    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
+    storageMode,
     serverTime: new Date().toISOString()
   });
 });
@@ -1430,9 +1977,10 @@ app.get('/api/sync/pull', async (req, res) => {
     getTableRows('messages', since)
   ]);
 
+  const storageMode = activeDbEngine === 'json' ? 'json_fallback' : activeDbEngine;
   res.json({
     serverTime: new Date().toISOString(),
-    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback',
+    storageMode,
     data: {
       owners,
       lands,
@@ -1452,15 +2000,16 @@ app.post('/api/sync/:table', async (req, res) => {
   const data = req.body;
   const normKey = normalizeTableName(table);
 
-  if (!MYSQL_CORE_TABLES.includes(normKey)) {
+  if (!CORE_TABLES.includes(normKey)) {
     return res.status(400).json({ success: false, error: 'نام جدول نامعتبر است.' });
   }
 
   const count = Array.isArray(data) ? await replaceTableSnapshot(normKey, data) : 0;
+  const storageMode = activeDbEngine === 'json' ? 'json_fallback' : activeDbEngine;
   res.json({
     success: true,
     count,
-    storageMode: isMySQLConnected ? 'mysql' : 'json_fallback'
+    storageMode
   });
 });
 
@@ -1516,37 +2065,108 @@ app.get('/api/lookups', async (req, res) => {
   res.json(rows.length > 0 ? rows : defaultLookupItems);
 });
 
-// cPanel MySQL Schema Download / View Endpoint
+// cPanel PostgreSQL / MySQL Schema Download & View Endpoint
 app.get('/api/database/sql-schema', (req, res) => {
+  const dialect = String(req.query.dialect || 'postgres').toLowerCase();
   try {
-    const schemaPath = path.join(projectRoot, 'cpanel_schema.sql');
+    const fileName = dialect === 'mysql' ? 'cpanel_schema.sql' : 'cpanel_postgres_schema.sql';
+    const schemaPath = path.join(projectRoot, fileName);
     if (fs.existsSync(schemaPath)) {
       const sqlContent = fs.readFileSync(schemaPath, 'utf8');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.send(sqlContent);
     }
+    if (dialect !== 'mysql') {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.send(POSTGRES_BOOTSTRAP_SQL);
+    }
   } catch (e) {
     console.error('Error serving sql schema:', e);
   }
-  res.status(404).send('فایل cpanel_schema.sql یافت نشد.');
+  res.status(404).send('فایل اسکیمای پایگاه داده یافت نشد.');
 });
 
-// Test Remote MySQL Connection (Simulated/Direct driver test for cPanel hosts)
-app.post('/api/database/test-mysql', async (req, res) => {
-  const { host, port, database, user, password } = req.body;
+// اعتبارسنجی امن آدرس هاست و پورت دیتابیس پیش از تست اتصال
+function validateDbHostAndPort(hostRaw: unknown, portRaw: unknown, defaultPort: number): { host: string; port: number } | { error: string } {
+  const host = String(hostRaw || '').trim();
+  if (!host || /[\s/\\;@]/.test(host) || host.length > 253) {
+    return { error: 'آدرس هاست دیتابیس نامعتبر است.' };
+  }
+  // جلوگیری از دسترسی به آدرس‌های متادیتای ابری
+  if (host === '169.254.169.254' || host.startsWith('169.254.') || host === 'metadata.google.internal') {
+    return { error: 'این آدرس هاست مجاز نیست.' };
+  }
+  const port = portRaw ? Number(portRaw) : defaultPort;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { error: 'شماره پورت نامعتبر است.' };
+  }
+  return { host, port };
+}
+
+// تست زنده اتصال به پایگاه‌داده PostgreSQL در cPanel
+app.post('/api/database/test-postgres', async (req, res) => {
+  const { host, port, database, user, password, ssl } = req.body || {};
   if (!host || !database || !user) {
     return res.status(400).json({ success: false, error: 'آدرس هاست، نام دیتابیس و نام‌کاربری الزامی است.' });
   }
 
+  const validated = validateDbHostAndPort(host, port, 5432);
+  if ('error' in validated) {
+    return res.status(400).json({ success: false, error: validated.error });
+  }
+
+  let testPool: PgPool | null = null;
   try {
-    // Dynamic import to prevent crash if mysql2 module is lazy loaded
-    const mysql = await import('mysql2/promise');
+    testPool = new PgPool({
+      host: validated.host,
+      port: validated.port,
+      database: String(database).trim(),
+      user: String(user).trim(),
+      password: typeof password === 'string' ? password : '',
+      ssl: ssl ? { rejectUnauthorized: false } : undefined,
+      max: 1,
+      connectionTimeoutMillis: 5000
+    });
+
+    const result = await testPool.query('SELECT current_database() AS db, version() AS ver');
+    const dbName = result.rows[0]?.db || String(database).trim();
+    const versionShort = String(result.rows[0]?.ver || '').split(',')[0] || 'PostgreSQL';
+
+    res.json({
+      success: true,
+      message: `ارتباط با پایگاه‌داده PostgreSQL (${dbName}@${validated.host}:${validated.port}) با موفقیت برقرار شد. (${versionShort})`
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      error: `عدم برقراری ارتباط با PostgreSQL: ${err?.message || 'لطفاً نام کاربری، رمز عبور و وضعیت سرویس PostgreSQL روی cPanel را بررسی کنید.'}`
+    });
+  } finally {
+    if (testPool) {
+      await testPool.end().catch(() => {});
+    }
+  }
+});
+
+// Test Remote MySQL Connection (Legacy cPanel hosts)
+app.post('/api/database/test-mysql', async (req, res) => {
+  const { host, port, database, user, password } = req.body || {};
+  if (!host || !database || !user) {
+    return res.status(400).json({ success: false, error: 'آدرس هاست، نام دیتابیس و نام‌کاربری الزامی است.' });
+  }
+
+  const validated = validateDbHostAndPort(host, port, 3306);
+  if ('error' in validated) {
+    return res.status(400).json({ success: false, error: validated.error });
+  }
+
+  try {
     const connection = await mysql.createConnection({
-      host,
-      port: Number(port) || 3306,
-      database,
-      user,
-      password,
+      host: validated.host,
+      port: validated.port,
+      database: String(database).trim(),
+      user: String(user).trim(),
+      password: typeof password === 'string' ? password : '',
       connectTimeout: 5000
     });
 
@@ -1555,12 +2175,12 @@ app.post('/api/database/test-mysql', async (req, res) => {
 
     res.json({
       success: true,
-      message: `ارتباط با پایگاه‌داده MySQL هاست (${database}@${host}) با موفقیت برقرار گردید.`
+      message: `ارتباط با پایگاه‌داده MySQL هاست (${String(database).trim()}@${validated.host}) با موفقیت برقرار گردید.`
     });
   } catch (err: any) {
     res.status(500).json({
       success: false,
-      error: `عدم برقراری ارتباط با هاست: ${err.message || 'لطفاً Remote MySQL را در cPanel فعال کنید.'}`
+      error: `عدم برقراری ارتباط با هاست: ${err?.message || 'لطفاً Remote MySQL را در cPanel فعال کنید.'}`
     });
   }
 });
@@ -1902,8 +2522,8 @@ app.post('/api/ai/interpret-lab', async (req, res) => {
 
 // Start Server
 async function startServer() {
-  // تلاش برای اتصال به MySQL پیش از شروع سرویس‌دهی (در صورت شکست، Fallback خودکار به JSON فعال است)
-  await initMySQL();
+  // تلاش برای اتصال به PostgreSQL (اولویت اول) یا MySQL پیش از شروع سرویس‌دهی (با Fallback خودکار به JSON)
+  await initDatabase();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -1948,7 +2568,12 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    const modeLabel = isMySQLConnected ? 'MySQL (cPanel)' : 'JSON Fallback (agri_storage.json)';
+    const modeLabel =
+      activeDbEngine === 'postgresql'
+        ? `PostgreSQL (${activeDbName || 'mjzgukzg_agrimanage'})`
+        : activeDbEngine === 'mysql'
+          ? `MySQL (${activeDbName || 'cPanel'})`
+          : 'JSON Fallback (agri_storage.json)';
     console.log(`Pistachio Management Server running on http://localhost:${PORT} [${modeLabel}]`);
   });
 }

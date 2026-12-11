@@ -316,7 +316,24 @@ erDiagram
 
 ## متغیرهای محیطی اتصال در cPanel
 
-برای اتصال سرور به دیتابیس MySQL در هاست، متغیرهای زیر در فایل `.env` یا بخش **Setup Node.js App** در cPanel وارد می‌شوند:
+### ۱. اتصال به PostgreSQL (اولویت اول و پیش‌فرض)
+
+برای اتصال سایت به دیتابیس PostgreSQL در cPanel، متغیرهای زیر را در فایل `.env` (در پوشه `repositories/agrimanage`) یا در بخش **Setup Node.js App → Environment variables** تنظیم و سپس برنامه را **Restart** کنید:
+
+```env
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=mjzgukzg_agrimanage
+PGUSER=your_postgres_username
+PGPASSWORD=your_postgres_password
+PGSSL=false
+```
+
+- پس از اتصال موفق، جداول اصلی سامانه به صورت خودکار (Idempotent) ساخته می‌شوند. در صورت نیاز به اجرای دستی اسکیما، فایل `cpanel_postgres_schema.sql` نیز در ریشه مخزن آماده است.
+
+### ۲. اتصال به MySQL (جایگزین اختیاری)
+
+چنانچه متغیرهای PostgreSQL تنظیم نباشند، سرور متغیرهای MySQL را بررسی می‌کند:
 
 ```env
 MYSQL_HOST=localhost
@@ -326,4 +343,4 @@ MYSQL_USER=yourcpanel_dbuser
 MYSQL_PASSWORD=your_secure_db_password
 ```
 
-چنانچه متغیرهای فوق تنظیم نباشند، سرور به طور خودکار و بدون ایجاد وقفه به حالت محلی (`agri_storage.json`) تغییر وضعیت می‌دهد.
+چنانچه هیچ‌کدام از متغیرهای فوق تنظیم نباشند، سرور به طور خودکار و بدون ایجاد وقفه به حالت محلی (`agri_storage.json`) تغییر وضعیت می‌دهد.
