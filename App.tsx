@@ -75,6 +75,7 @@ import {
 export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [araziSubTab, setAraziSubTab] = useState<'lands' | 'owners' | 'water'>('lands');
   const [isSidebarOpenMobile, setIsSidebarOpenMobile] = useState(false);
@@ -164,10 +165,11 @@ export const App: React.FC = () => {
 
     // 3. Initial connection test and sync
     const initFetch = async () => {
+      let serverOnline = false;
       try {
-        const canConnect = await testServerConnection(API_URL);
-        setIsOnline(canConnect);
-        if (canConnect) {
+        serverOnline = await testServerConnection(API_URL);
+        setIsOnline(serverOnline);
+        if (serverOnline) {
           await triggerFullSync();
         }
       } catch (e) {
@@ -176,13 +178,36 @@ export const App: React.FC = () => {
         setIsLoading(false);
       }
 
-      // Check saved user session
+      // Verify existing user session with backend when online, or restore cached session offline
       const savedUser = localStorage.getItem('pistachio_user');
       if (savedUser) {
         try {
-          const u = JSON.parse(savedUser);
-          setCurrentUser(u);
-          setIsAuthenticated(true);
+          if (serverOnline) {
+            const meRes = await fetch(`${API_URL}/auth/me`, {
+              method: 'GET',
+              credentials: 'include',
+              headers: { 'Cache-Control': 'no-cache' }
+            });
+            if (meRes.ok) {
+              const meData = await meRes.json();
+              if (meData?.user) {
+                setCurrentUser(meData.user);
+                setAuthToken(meData.token || null);
+                setIsAuthenticated(true);
+                localStorage.setItem('pistachio_user', JSON.stringify(meData.user));
+                return;
+              }
+            }
+            // Legacy/expired session: clear and require fresh login to issue signed session cookie & token
+            localStorage.removeItem('pistachio_user');
+            setIsAuthenticated(false);
+            setCurrentUser(null);
+            setAuthToken(null);
+          } else {
+            const u = JSON.parse(savedUser);
+            setCurrentUser(u);
+            setIsAuthenticated(true);
+          }
         } catch (e) {
           console.error(e);
         }
@@ -246,6 +271,169 @@ export const App: React.FC = () => {
       enqueueOfflineAction(table, 'update', 'batch_' + Date.now(), data);
       setPendingSyncCount(getOfflineQueue().length);
     }
+  };
+
+  const buildAuthHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    return headers;
+  };
+
+  const handleSaveOwnerToDb = async (
+    ownerData: Partial<Owner>,
+    editingOwnerId?: string
+  ): Promise<{ success: boolean; owner?: Owner; error?: string }> => {
+    const cleanPayload = {
+      name: String(ownerData.name || '').trim(),
+      nationalId: String(ownerData.nationalId || '').trim(),
+      mobile: String(ownerData.mobile || '').trim(),
+      phone: ownerData.phone ? String(ownerData.phone).trim() : undefined
+    };
+
+    if (isOnline) {
+      try {
+        const url = editingOwnerId
+          ? `${API_URL}/owners/${encodeURIComponent(editingOwnerId)}`
+          : `${API_URL}/owners`;
+        const res = await fetch(url, {
+          method: editingOwnerId ? 'PUT' : 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+          body: JSON.stringify(cleanPayload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: false,
+            error: data?.error || 'خطا در ذخیره اطلاعات باغدار در پایگاه‌داده.'
+          };
+        }
+
+        const savedOwner: Owner = data.owner;
+        const syncedUser: User | null = data.user || null;
+
+        setOwners(prev => {
+          const next = editingOwnerId
+            ? prev.map(o => (o.id === editingOwnerId ? savedOwner : o))
+            : [...prev, savedOwner];
+          saveLocalCachedData({ owners: next });
+          return next;
+        });
+
+        if (syncedUser) {
+          setUsers(prev => {
+            const exists = prev.some(u => u.id === syncedUser.id);
+            const next = exists
+              ? prev.map(u => (u.id === syncedUser.id ? { ...u, ...syncedUser } : u))
+              : [...prev, syncedUser];
+            saveLocalCachedData({ users: next });
+            return next;
+          });
+        }
+
+        return { success: true, owner: savedOwner };
+      } catch (err: any) {
+        console.warn('Direct /api/owners request failed, falling back to offline outbox:', err);
+      }
+    }
+
+    // Offline fallback: store locally and queue for server sync when online
+    const ownerId = editingOwnerId || 'own_' + Math.random().toString(36).substring(2, 11);
+    const offlineOwner: Owner = {
+      id: ownerId,
+      name: cleanPayload.name,
+      nationalId: cleanPayload.nationalId,
+      mobile: cleanPayload.mobile,
+      phone: cleanPayload.phone,
+      userId: ownerData.userId || `owner_user_${ownerId}`
+    };
+
+    const offlineUser: User = {
+      id: offlineOwner.userId!,
+      username: cleanPayload.mobile,
+      password: cleanPayload.nationalId || '123',
+      name: cleanPayload.name,
+      role: 'farmer',
+      ownerId,
+      isFirstLogin: true,
+      subscriptionStatus: 'trial',
+      subscriptionPlan: 'trial',
+      subscriptionStartsAt: new Date().toISOString(),
+      subscriptionEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+    };
+
+    setOwners(prev => {
+      const next = editingOwnerId
+        ? prev.map(o => (o.id === editingOwnerId ? offlineOwner : o))
+        : [...prev, offlineOwner];
+      saveLocalCachedData({ owners: next });
+      return next;
+    });
+
+    setUsers(prev => {
+      const exists = prev.some(u => u.id === offlineUser.id || u.ownerId === ownerId);
+      const next = exists
+        ? prev.map(u =>
+            u.id === offlineUser.id || u.ownerId === ownerId
+              ? { ...u, name: offlineOwner.name, username: offlineOwner.mobile }
+              : u
+          )
+        : [...prev, offlineUser];
+      saveLocalCachedData({ users: next });
+      return next;
+    });
+
+    enqueueOfflineAction('owners', editingOwnerId ? 'update' : 'insert', ownerId, offlineOwner);
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true, owner: offlineOwner };
+  };
+
+  const handleDeleteOwnerFromDb = async (ownerId: string): Promise<{ success: boolean; error?: string }> => {
+    if (isOnline) {
+      try {
+        const res = await fetch(`${API_URL}/owners/${encodeURIComponent(ownerId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: buildAuthHeaders()
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return { success: false, error: data?.error || 'خطا در حذف باغدار از پایگاه‌داده.' };
+        }
+        setOwners(prev => {
+          const next = prev.filter(o => o.id !== ownerId);
+          saveLocalCachedData({ owners: next });
+          return next;
+        });
+        setUsers(prev => {
+          const next = prev.filter(u => !(u.role === 'farmer' && (u.ownerId === ownerId || u.farmerId === ownerId)));
+          saveLocalCachedData({ users: next });
+          return next;
+        });
+        return { success: true };
+      } catch (err: any) {
+        console.warn('Direct DELETE /api/owners failed, falling back to offline outbox:', err);
+      }
+    }
+
+    setOwners(prev => {
+      const next = prev.filter(o => o.id !== ownerId);
+      saveLocalCachedData({ owners: next });
+      return next;
+    });
+    setUsers(prev => {
+      const next = prev.filter(u => !(u.role === 'farmer' && (u.ownerId === ownerId || u.farmerId === ownerId)));
+      saveLocalCachedData({ users: next });
+      return next;
+    });
+    enqueueOfflineAction('owners', 'delete', ownerId, { id: ownerId });
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true };
   };
 
   const handleUpdateOwners = (newOwners: Owner[] | ((prev: Owner[]) => Owner[])) => {
@@ -320,39 +508,68 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleLogin = (u: User) => {
+  const handleLogin = (u: User, token?: string) => {
+    setAuthToken(token || null);
     setCurrentUser(u);
     setIsAuthenticated(true);
     localStorage.setItem('pistachio_user', JSON.stringify(u));
     if (u.isFirstLogin) {
       setShowPasswordChangeModal(true);
     }
+    if (isOnline) {
+      triggerFullSync();
+    }
   };
 
   const handleLogout = () => {
+    fetch(`${API_URL}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    }).catch(() => {});
     localStorage.removeItem('pistachio_user');
+    setAuthToken(null);
     setIsAuthenticated(false);
     setCurrentUser(null);
     setActiveTab('home');
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPassword || newPassword.length < 4) {
-      alert('گذرواژه جدید باید حداقل ۴ کاراکتر باشد.');
       return;
     }
 
     if (currentUser) {
-      const updatedUser = { ...currentUser, password: newPassword, isFirstLogin: false };
+      let updatedUser: User = { ...currentUser, isFirstLogin: false };
+      if (isOnline) {
+        try {
+          const res = await fetch(`${API_URL}/auth/change-password`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+            body: JSON.stringify({ newPassword })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.user) {
+              updatedUser = { ...updatedUser, ...data.user };
+            }
+          }
+        } catch (err) {
+          console.warn('Password change request fallback:', err);
+        }
+      }
       setCurrentUser(updatedUser);
-      setUsers(prev => prev.map(u => u.id === currentUser.id ? updatedUser : u));
+      setUsers(prev => {
+        const next = prev.map(u => (u.id === currentUser.id ? { ...u, ...updatedUser } : u));
+        saveLocalCachedData({ users: next });
+        return next;
+      });
       localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
-      syncData('users', users.map(u => u.id === currentUser.id ? updatedUser : u));
     }
     setShowPasswordChangeModal(false);
     setNewPassword('');
-    alert('گذرواژه شما با موفقیت به‌روزرسانی شد.');
   };
 
   if (!isAuthenticated) {
@@ -734,6 +951,8 @@ export const App: React.FC = () => {
             <AraziTab
               owners={visibleOwners}
               setOwners={handleUpdateOwners}
+              onSaveOwner={handleSaveOwnerToDb}
+              onDeleteOwner={handleDeleteOwnerFromDb}
               lands={visibleLands}
               setLands={handleUpdateLands}
               waterSources={visibleWaterSources}
@@ -849,6 +1068,13 @@ export const App: React.FC = () => {
               users={users}
               setUsers={handleUpdateUsers}
               currentUser={currentUser}
+              authToken={authToken}
+              onUserUpdated={(updatedUser) => {
+                if (currentUser && updatedUser.id === currentUser.id) {
+                  setCurrentUser(updatedUser);
+                  localStorage.setItem('pistachio_user', JSON.stringify(updatedUser));
+                }
+              }}
             />
           )}
         </div>

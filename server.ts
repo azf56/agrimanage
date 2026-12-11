@@ -9,6 +9,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { defaultLookupItems } from './defaultLookups';
 import { standardStoreProducts, matchProductsForTask } from './storeCatalogService';
@@ -44,9 +45,49 @@ const projectRoot = isInsideDist ? path.dirname(appDir) : appDir;
 const STORAGE_FILE = path.join(projectRoot, 'agri_storage.json');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(cors({ origin: true, credentials: true }));
+const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'agrimanage_session';
+
+function isAllowedCorsOrigin(origin: string, reqHost?: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return true;
+    }
+    if (reqHost && parsed.host === reqHost) {
+      return true;
+    }
+    const appUrl = process.env.APP_URL?.trim();
+    if (appUrl) {
+      try {
+        if (new URL(appUrl).origin === parsed.origin) return true;
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    if (parsed.hostname.endsWith('.run.app')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (isAllowedCorsOrigin(origin, reqHost)) return callback(null, true);
+      return callback(null, false);
+    },
+    credentials: true
+  })(req, res, next);
+});
 app.use(express.json({ limit: '50mb' }));
 
 interface AppDataStore {
@@ -288,10 +329,12 @@ const seedTasks = [
 ];
 
 const seedUsers = [
-  { id: '1', username: 'admin', password: '123', name: 'مدیر کل سامانه باغات پسته', role: 'admin' },
-  { id: '2', username: 'operator1', password: '123', name: 'مهندس رمضانی (اپراتور سامانه)', role: 'operator' },
-  { id: '3', username: 'expert1', password: '123', name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', role: 'expert' },
-  { id: '101', username: '09131234567', password: '123', name: 'حاج علی رضایی (باغدار)', role: 'farmer', ownerId: '1' }
+  { id: '1', username: 'admin', password: '123', name: 'مدیر کل سامانه باغات پسته', role: 'admin', subscriptionStatus: 'active', subscriptionPlan: 'annual' },
+  { id: '2', username: 'operator1', password: '123', name: 'مهندس رمضانی (اپراتور سامانه)', role: 'operator', subscriptionStatus: 'active', subscriptionPlan: 'quarterly' },
+  { id: '3', username: 'expert1', password: '123', name: 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', role: 'expert', subscriptionStatus: 'active', subscriptionPlan: 'annual' },
+  { id: '101', username: '09131234567', password: '123', name: 'حاج علی رضایی', role: 'farmer', ownerId: '1', subscriptionStatus: 'trial', subscriptionPlan: 'trial' },
+  { id: '102', username: '09129876543', password: '123', name: 'مهندس محمد حسینی', role: 'farmer', ownerId: '2', subscriptionStatus: 'trial', subscriptionPlan: 'trial' },
+  { id: '103', username: '09133445566', password: '123', name: 'محمدرضا سلطانی', role: 'farmer', ownerId: '3', subscriptionStatus: 'trial', subscriptionPlan: 'trial' }
 ];
 
 const seedMessages = [
@@ -1340,6 +1383,9 @@ async function upsertTableRecord(
 
   // Fallback به فایل JSON با مدیریت version، updatedAt و is_deleted
   const normalizedData = normalizeRecordKeysForJson(table, rawData);
+  if (table === 'users' && normalizedData.password && !isBcryptHash(normalizedData.password)) {
+    normalizedData.password = bcrypt.hashSync(String(normalizedData.password).trim(), 10);
+  }
   const tableArray: any[] = Array.isArray((localStore as any)[table]) ? [...(localStore as any)[table]] : [];
   const idx = tableArray.findIndex((r: any) => String(r.id) === id);
 
@@ -1376,6 +1422,171 @@ async function upsertTableRecord(
   (localStore as any)[table] = tableArray;
   saveLocalStore();
   return { id, version: nextVersion, updatedAt: nowIso };
+}
+
+// =========================================================================
+// همگام‌سازی خودکار باغدار (owners) با حساب کاربری (users)
+// =========================================================================
+
+function sanitizePhoneOrNationalId(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return toEnglishDigits(String(value)).replace(/\s+/g, '').trim();
+}
+
+async function updateOwnerUserIdLink(ownerId: string, userId: string): Promise<void> {
+  if (!ownerId || !userId) return;
+  if (canUseSqlForTable('owners')) {
+    const cols = dbSchemaCache.get('owners');
+    if (cols?.has('user_id')) {
+      if (activeDbEngine === 'postgresql' && pgPool) {
+        await pgPool.query(
+          `UPDATE "owners" SET "user_id" = $1, "updated_at" = NOW() WHERE "id" = $2 AND COALESCE("user_id", '') <> $1`,
+          [userId, ownerId]
+        );
+        return;
+      }
+      if (activeDbEngine === 'mysql' && mysqlPool) {
+        await mysqlPool.query(
+          `UPDATE \`owners\` SET \`user_id\` = ?, \`updated_at\` = CURRENT_TIMESTAMP WHERE \`id\` = ? AND COALESCE(\`user_id\`, '') <> ?`,
+          [userId, ownerId, userId]
+        );
+        return;
+      }
+    }
+  }
+  const ownersArr = Array.isArray(localStore.owners) ? localStore.owners : [];
+  const idx = ownersArr.findIndex((o: any) => String(o.id) === ownerId);
+  if (idx >= 0 && ownersArr[idx].userId !== userId) {
+    ownersArr[idx] = { ...ownersArr[idx], userId };
+    saveLocalStore();
+  }
+}
+
+async function ensureFarmerUserForOwner(ownerRaw: Record<string, any>): Promise<Record<string, any> | null> {
+  if (!ownerRaw || !ownerRaw.id) return null;
+  const ownerId = String(ownerRaw.id).trim();
+  const ownerName = String(ownerRaw.name || '').trim() || 'باغدار';
+  const normalizedMobile = sanitizePhoneOrNationalId(ownerRaw.mobile || ownerRaw.phone);
+  const normalizedNationalId = sanitizePhoneOrNationalId(ownerRaw.nationalId || ownerRaw.national_id);
+  const targetUsername = normalizedMobile || `farmer_${ownerId}`;
+
+  const allUsers = await getTableRows('users', undefined, true);
+  const existingUser =
+    allUsers.find((u: any) => ownerRaw.userId && String(u.id) === String(ownerRaw.userId)) ||
+    allUsers.find((u: any) => String(u.ownerId || u.farmerId || '') === ownerId) ||
+    allUsers.find((u: any) => normalizedMobile && String(u.username || '').trim().toLowerCase() === normalizedMobile.toLowerCase());
+
+  if (existingUser) {
+    // اگر حساب قبلاً با نقش کارمندی/مدیریتی ثبت شده باشد، نقش آن را تغییر نمی‌دهیم و فقط به باغدار متصل می‌کنیم
+    if (existingUser.role && existingUser.role !== 'farmer') {
+      if (!existingUser.ownerId) {
+        await upsertTableRecord('users', 'update', String(existingUser.id), {
+          ownerId
+        });
+      }
+      await updateOwnerUserIdLink(ownerId, String(existingUser.id));
+      return stripSensitiveUserFields('users', { ...existingUser, ownerId: existingUser.ownerId || ownerId });
+    }
+
+    const usernameTakenByOther = allUsers.some(
+      (u: any) =>
+        String(u.id) !== String(existingUser.id) &&
+        String(u.username || '').trim().toLowerCase() === targetUsername.toLowerCase()
+    );
+
+    const nextUsername = usernameTakenByOther ? existingUser.username : targetUsername;
+    const needsUpdate =
+      existingUser.name !== ownerName ||
+      existingUser.username !== nextUsername ||
+      String(existingUser.ownerId || '') !== ownerId ||
+      existingUser.isActive === false;
+
+    if (needsUpdate) {
+      await upsertTableRecord('users', 'update', String(existingUser.id), {
+        name: ownerName,
+        username: nextUsername,
+        role: 'farmer',
+        ownerId,
+        isActive: true
+      });
+    }
+    await updateOwnerUserIdLink(ownerId, String(existingUser.id));
+    return stripSensitiveUserFields('users', {
+      ...existingUser,
+      name: ownerName,
+      username: nextUsername,
+      role: 'farmer',
+      ownerId,
+      isActive: true
+    });
+  }
+
+  // ایجاد حساب کاربری جدید برای باغدار
+  const preferredId = ownerRaw.userId ? String(ownerRaw.userId).trim() : `owner_user_${ownerId}`;
+  const candidateId = preferredId.slice(0, 36);
+  const idCollision = allUsers.some((u: any) => String(u.id) === candidateId);
+  const newUserId = idCollision ? `fu_${crypto.randomBytes(6).toString('hex')}` : candidateId;
+
+  const usernameCollision = allUsers.some(
+    (u: any) => String(u.username || '').trim().toLowerCase() === targetUsername.toLowerCase()
+  );
+  const safeUsername = usernameCollision ? `${targetUsername}_${ownerId.slice(0, 4)}` : targetUsername;
+
+  const now = new Date();
+  const trialEnd = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const newUserPayload = {
+    id: newUserId,
+    username: safeUsername,
+    password: normalizedNationalId || '123',
+    name: ownerName,
+    role: 'farmer',
+    ownerId,
+    isActive: true,
+    isFirstLogin: true,
+    subscriptionStatus: 'trial',
+    subscriptionPlan: 'trial',
+    subscriptionStartsAt: now.toISOString(),
+    subscriptionEndsAt: trialEnd.toISOString()
+  };
+
+  await upsertTableRecord('users', 'insert', newUserId, newUserPayload);
+  await updateOwnerUserIdLink(ownerId, newUserId);
+  return stripSensitiveUserFields('users', newUserPayload);
+}
+
+async function softDeleteLinkedFarmerUser(ownerId: string): Promise<void> {
+  if (!ownerId) return;
+  const allUsers = await getTableRows('users');
+  const linkedFarmer = allUsers.find(
+    (u: any) => u.role === 'farmer' && String(u.ownerId || u.farmerId || '') === String(ownerId)
+  );
+  if (linkedFarmer) {
+    await softDeleteTableRecord('users', String(linkedFarmer.id));
+  }
+}
+
+async function ensureUsersForAllOwners(): Promise<void> {
+  try {
+    const [owners, users] = await Promise.all([
+      getTableRows('owners'),
+      getTableRows('users')
+    ]);
+    for (const owner of owners) {
+      if (!owner || !owner.id) continue;
+      const mobile = sanitizePhoneOrNationalId(owner.mobile || owner.phone).toLowerCase();
+      const hasLinkedUser = users.some(
+        (u: any) =>
+          (owner.userId && String(u.id) === String(owner.userId)) ||
+          String(u.ownerId || u.farmerId || '') === String(owner.id) ||
+          (mobile && String(u.username || '').trim().toLowerCase() === mobile)
+      );
+      if (!hasLinkedUser || !owner.userId) {
+        await ensureFarmerUserForOwner(owner);
+      }
+    }
+  } catch (err: any) {
+    console.warn('[Owner-User Sync] خطا در همگام‌سازی خودکار باغداران و کاربران:', err?.message);
+  }
 }
 
 // حذف نرم رکورد (Soft Delete: تنظیم is_deleted = true/1 و بروزرسانی updated_at و version)
@@ -1468,6 +1679,9 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
         const id = String(rec.id);
         incomingIds.add(id);
         await upsertTableRecord(table, 'update', id, rec);
+        if (table === 'owners') {
+          await ensureFarmerUserForOwner({ ...rec, id });
+        }
       }
 
       // رکوردهای حذف‌شده در کلاینت به صورت Soft Delete علامت‌گذاری می‌شوند
@@ -1492,6 +1706,9 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
         for (const existingId of existingIds) {
           if (!incomingIds.has(existingId)) {
             await softDeleteTableRecord(table, existingId);
+            if (table === 'owners') {
+              await softDeleteLinkedFarmerUser(existingId);
+            }
           }
         }
       }
@@ -1512,6 +1729,9 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
     incomingIds.add(id);
     const prev = prevMap.get(id);
     const normalized = normalizeRecordKeysForJson(table, rec);
+    if (table === 'users' && normalized.password && !isBcryptHash(normalized.password)) {
+      normalized.password = bcrypt.hashSync(String(normalized.password).trim(), 10);
+    }
     const preservedPassword =
       table === 'users' && !normalized.password && prev?.password
         ? { password: prev.password }
@@ -1543,6 +1763,21 @@ async function replaceTableSnapshot(table: keyof AppDataStore, records: any[]): 
 
   (localStore as any)[table] = nextArray;
   saveLocalStore();
+
+  if (table === 'owners') {
+    for (const rec of records) {
+      if (rec && rec.id) {
+        await ensureFarmerUserForOwner({ ...rec, id: String(rec.id) });
+      }
+    }
+    for (const prev of prevArray) {
+      const prevId = String(prev.id);
+      if (!incomingIds.has(prevId)) {
+        await softDeleteLinkedFarmerUser(prevId);
+      }
+    }
+  }
+
   return records.length;
 }
 
@@ -1674,6 +1909,148 @@ function verifyUserPassword(plain: string, stored: unknown): boolean {
   return plain === stored;
 }
 
+interface SessionClaims {
+  userId: string;
+  role: string;
+  ownerId?: string;
+  exp: number;
+}
+
+function createSignedSessionToken(claims: { userId: string; role: string; ownerId?: string }): string {
+  const payload: SessionClaims = {
+    userId: String(claims.userId),
+    role: String(claims.role),
+    ownerId: claims.ownerId ? String(claims.ownerId) : undefined,
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySignedSessionToken(token: string): SessionClaims | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(sigB64, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as SessionClaims;
+    if (!parsed?.userId || !parsed?.role || !parsed?.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function getRequestSession(req: express.Request): SessionClaims | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+    const bearerToken = authHeader.slice(7).trim();
+    const claims = verifySignedSessionToken(bearerToken);
+    if (claims) return claims;
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken) {
+    const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+    if (isMutating) {
+      const hasXrw = String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest';
+      const origin = req.headers.origin;
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      let sameHostOrigin = false;
+      if (origin && reqHost) {
+        try {
+          sameHostOrigin = new URL(origin).host === reqHost;
+        } catch {
+          sameHostOrigin = false;
+        }
+      }
+      if (!hasXrw && !sameHostOrigin) {
+        return null;
+      }
+    }
+    return verifySignedSessionToken(cookieToken);
+  }
+
+  return null;
+}
+
+function setSessionCookie(res: express.Response, token: string): void {
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none',
+    partitioned: true,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/'
+  } as any);
+}
+
+function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const session = getRequestSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'نشست کاربری معتبر نیست. لطفاً دوباره وارد سامانه شوید.' });
+  }
+  (req as any).sessionUser = session;
+  next();
+}
+
+function requireRoles(allowedRoles: string[]) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const session = getRequestSession(req);
+    if (!session) {
+      return res.status(401).json({ error: 'نشست کاربری معتبر نیست. لطفاً دوباره وارد سامانه شوید.' });
+    }
+    if (!allowedRoles.includes(session.role)) {
+      return res.status(403).json({ error: 'شما مجوز انجام این عملیات را ندارید.' });
+    }
+    (req as any).sessionUser = session;
+    next();
+  };
+}
+
+function buildPublicUserObject(user: Record<string, any>) {
+  return {
+    id: String(user.id),
+    name: user.name,
+    username: user.username,
+    role: user.role,
+    ownerId: user.ownerId || user.owner_id || user.farmerId || undefined,
+    isFirstLogin: Boolean(user.isFirstLogin),
+    subscriptionStatus: user.subscriptionStatus || 'none',
+    subscriptionPlan: user.subscriptionPlan || null,
+    subscriptionStartsAt: user.subscriptionStartsAt || null,
+    subscriptionEndsAt: user.subscriptionEndsAt || null
+  };
+}
+
 // احراز هویت کاربر با PostgreSQL / MySQL و Fallback خودکار به JSON
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
@@ -1681,8 +2058,8 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(400).json({ error: 'نام کاربری و کلمه عبور الزامی است.' });
   }
 
-  const trimmedUsername = String(username).trim();
-  const trimmedPassword = String(password).trim();
+  const trimmedUsername = toEnglishDigits(String(username)).trim();
+  const trimmedPassword = toEnglishDigits(String(password)).trim();
   let user: any = null;
 
   const findUserInJson = () =>
@@ -1774,23 +2151,66 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(401).json({ error: 'نام کاربری یا کلمه عبور اشتباه است.' });
   }
 
-  const token = 'agri_' + Buffer.from(`${user.id}:${user.role}:${Date.now()}`).toString('base64');
+  const publicUser = buildPublicUserObject(user);
+  const token = createSignedSessionToken({
+    userId: publicUser.id,
+    role: publicUser.role,
+    ownerId: publicUser.ownerId
+  });
+  setSessionCookie(res, token);
 
   res.json({
     success: true,
     token,
-    user: {
-      id: user.id,
-      name: user.name,
-      username: user.username,
-      role: user.role,
-      ownerId: user.ownerId || user.owner_id || user.farmerId,
-      isFirstLogin: Boolean(user.isFirstLogin),
-      subscriptionStatus: user.subscriptionStatus || 'none',
-      subscriptionPlan: user.subscriptionPlan || null,
-      subscriptionStartsAt: user.subscriptionStartsAt || null,
-      subscriptionEndsAt: user.subscriptionEndsAt || null
-    }
+    user: publicUser
+  });
+});
+
+app.get('/api/auth/me', requireAuth, async (req, res) => {
+  const session = (req as any).sessionUser as SessionClaims;
+  const allUsers = await getTableRows('users');
+  const found = allUsers.find((u: any) => String(u.id) === String(session.userId));
+  if (!found || found.isActive === false) {
+    return res.status(401).json({ error: 'حساب کاربری یافت نشد یا غیرفعال است.' });
+  }
+  const publicUser = buildPublicUserObject(found);
+  const refreshedToken = createSignedSessionToken({
+    userId: publicUser.id,
+    role: publicUser.role,
+    ownerId: publicUser.ownerId
+  });
+  setSessionCookie(res, refreshedToken);
+  res.json({ success: true, token: refreshedToken, user: publicUser });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none',
+    partitioned: true,
+    path: '/'
+  } as any);
+  res.json({ success: true });
+});
+
+app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+  const session = (req as any).sessionUser as SessionClaims;
+  const { newPassword } = req.body || {};
+  const trimmed = typeof newPassword === 'string' ? toEnglishDigits(newPassword).trim() : '';
+  if (!trimmed || trimmed.length < 4) {
+    return res.status(400).json({ error: 'گذرواژه جدید باید حداقل ۴ کاراکتر باشد.' });
+  }
+
+  await upsertTableRecord('users', 'update', session.userId, {
+    password: trimmed,
+    isFirstLogin: false
+  });
+  const allUsers = await getTableRows('users');
+  const updated = allUsers.find((u: any) => String(u.id) === String(session.userId));
+  res.json({
+    success: true,
+    user: updated ? buildPublicUserObject(updated) : undefined
   });
 });
 
@@ -1847,8 +2267,24 @@ app.get('/api/data', async (req, res) => {
       getTableRows('lookups')
     ]);
 
+    let resolvedUsers = users;
+    const hasMissingOwnerUser = owners.some((owner: any) => {
+      if (!owner || !owner.id) return false;
+      const mobile = sanitizePhoneOrNationalId(owner.mobile || owner.phone).toLowerCase();
+      return !resolvedUsers.some(
+        (u: any) =>
+          (owner.userId && String(u.id) === String(owner.userId)) ||
+          String(u.ownerId || u.farmerId || '') === String(owner.id) ||
+          (mobile && String(u.username || '').trim().toLowerCase() === mobile)
+      );
+    });
+    if (hasMissingOwnerUser) {
+      await ensureUsersForAllOwners();
+      resolvedUsers = await getTableRows('users');
+    }
+
     // حفظ داده‌های پایه ضروری در صورت خالی بودن جداول اولیه (کاربران / واژگان / انواع عملیات)
-    const safeUsers = (users.length > 0 ? users : defaultData.users).map((u: any) =>
+    const safeUsers = (resolvedUsers.length > 0 ? resolvedUsers : defaultData.users).map((u: any) =>
       stripSensitiveUserFields('users', u)
     );
     const safeLookups = lookups.length > 0 ? lookups : defaultData.lookups;
@@ -1935,13 +2371,22 @@ app.post('/api/sync/push', async (req, res) => {
 
       if (action === 'insert') {
         await upsertTableRecord(normKey, 'insert', targetId, data || {});
+        if (normKey === 'owners') {
+          await ensureFarmerUserForOwner({ ...(data || {}), id: targetId });
+        }
         if (id) appliedIds.push(id);
       } else if (action === 'update') {
         await upsertTableRecord(normKey, 'update', targetId, data || {});
+        if (normKey === 'owners') {
+          await ensureFarmerUserForOwner({ ...(data || {}), id: targetId });
+        }
         if (id) appliedIds.push(id);
       } else if (action === 'delete') {
         if (targetId) {
           await softDeleteTableRecord(normKey, targetId);
+          if (normKey === 'owners') {
+            await softDeleteLinkedFarmerUser(targetId);
+          }
         }
         if (id) appliedIds.push(id);
       }
@@ -2011,6 +2456,249 @@ app.post('/api/sync/:table', async (req, res) => {
     count,
     storageMode
   });
+});
+
+// --- Dedicated REST Endpoints for Owners, Users & Mobile Integrations ---
+
+// Owners CRUD (همگام‌سازی خودکار با جدول کاربران در دیتابیس)
+app.get('/api/owners', async (req, res) => {
+  res.json(await getTableRows('owners'));
+});
+
+app.post('/api/owners', requireRoles(['admin', 'operator', 'expert']), async (req, res) => {
+  try {
+    const rawName = String(req.body?.name || '').trim();
+    const rawNationalId = sanitizePhoneOrNationalId(req.body?.nationalId);
+    const rawMobile = sanitizePhoneOrNationalId(req.body?.mobile);
+    const rawPhone = sanitizePhoneOrNationalId(req.body?.phone);
+
+    if (!rawName || !rawNationalId || !rawMobile) {
+      return res.status(400).json({ error: 'نام و نام خانوادگی، کد ملی و شماره همراه باغدار الزامی است.' });
+    }
+
+    const existingOwners = await getTableRows('owners');
+    const duplicateOwner = existingOwners.find(
+      (o: any) => sanitizePhoneOrNationalId(o.mobile) === rawMobile
+    );
+    if (duplicateOwner) {
+      return res.status(409).json({ error: `باغداری با شماره همراه ${rawMobile} قبلاً ثبت شده است.` });
+    }
+
+    const newId = String(req.body?.id || '').trim() || `own_${crypto.randomBytes(5).toString('hex')}`;
+    const ownerPayload = {
+      id: newId,
+      name: rawName,
+      nationalId: rawNationalId,
+      mobile: rawMobile,
+      phone: rawPhone || undefined
+    };
+
+    const meta = await upsertTableRecord('owners', 'insert', newId, ownerPayload);
+    const linkedUser = await ensureFarmerUserForOwner(ownerPayload);
+    const freshOwners = await getTableRows('owners');
+    const savedOwner = freshOwners.find((o: any) => String(o.id) === newId) || {
+      ...ownerPayload,
+      userId: linkedUser?.id,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+
+    res.status(201).json({
+      success: true,
+      owner: savedOwner,
+      user: linkedUser
+    });
+  } catch (err: any) {
+    console.error('[POST /api/owners Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در ثبت اطلاعات باغدار در پایگاه‌داده.' });
+  }
+});
+
+app.put('/api/owners/:id', requireRoles(['admin', 'operator', 'expert']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const rawName = String(req.body?.name || '').trim();
+    const rawNationalId = sanitizePhoneOrNationalId(req.body?.nationalId);
+    const rawMobile = sanitizePhoneOrNationalId(req.body?.mobile);
+    const rawPhone = sanitizePhoneOrNationalId(req.body?.phone);
+
+    if (!rawName || !rawNationalId || !rawMobile) {
+      return res.status(400).json({ error: 'نام و نام خانوادگی، کد ملی و شماره همراه باغدار الزامی است.' });
+    }
+
+    const existingOwners = await getTableRows('owners');
+    const duplicateOwner = existingOwners.find(
+      (o: any) => String(o.id) !== String(id) && sanitizePhoneOrNationalId(o.mobile) === rawMobile
+    );
+    if (duplicateOwner) {
+      return res.status(409).json({ error: `شماره همراه ${rawMobile} متعلق به باغدار دیگری است.` });
+    }
+
+    const currentOwner = existingOwners.find((o: any) => String(o.id) === String(id));
+    const ownerPayload = {
+      id,
+      name: rawName,
+      nationalId: rawNationalId,
+      mobile: rawMobile,
+      phone: rawPhone || undefined,
+      userId: currentOwner?.userId || req.body?.userId
+    };
+
+    const meta = await upsertTableRecord('owners', 'update', id, ownerPayload);
+    const linkedUser = await ensureFarmerUserForOwner(ownerPayload);
+    const freshOwners = await getTableRows('owners');
+    const savedOwner = freshOwners.find((o: any) => String(o.id) === String(id)) || {
+      ...ownerPayload,
+      userId: linkedUser?.id || ownerPayload.userId,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+
+    res.json({
+      success: true,
+      owner: savedOwner,
+      user: linkedUser
+    });
+  } catch (err: any) {
+    console.error('[PUT /api/owners/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در به‌روزرسانی اطلاعات باغدار در پایگاه‌داده.' });
+  }
+});
+
+app.delete('/api/owners/:id', requireRoles(['admin', 'operator', 'expert']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    await softDeleteTableRecord('owners', id);
+    await softDeleteLinkedFarmerUser(id);
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error('[DELETE /api/owners/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در حذف باغدار از پایگاه‌داده.' });
+  }
+});
+
+// Users CRUD & Subscriptions
+app.get('/api/users', requireRoles(['admin', 'operator', 'expert']), async (req, res) => {
+  const rows = await getTableRows('users');
+  res.json(rows.map((u: any) => stripSensitiveUserFields('users', u)));
+});
+
+app.post('/api/users', requireRoles(['admin', 'operator']), async (req, res) => {
+  try {
+    const {
+      id,
+      username,
+      password,
+      name,
+      role,
+      ownerId,
+      isFirstLogin,
+      subscriptionStatus,
+      subscriptionPlan,
+      subscriptionStartsAt,
+      subscriptionEndsAt
+    } = req.body || {};
+
+    const cleanName = String(name || '').trim();
+    const cleanUsername = toEnglishDigits(String(username || '')).trim();
+    const cleanPassword = toEnglishDigits(String(password || '')).trim();
+    const cleanRole = String(role || 'operator').trim();
+
+    if (!cleanName || !cleanUsername || !cleanPassword) {
+      return res.status(400).json({ error: 'نام، نام کاربری و رمز عبور الزامی است.' });
+    }
+    if (!['admin', 'operator', 'expert', 'farmer', 'lab'].includes(cleanRole)) {
+      return res.status(400).json({ error: 'نقش کاربری انتخاب‌شده نامعتبر است.' });
+    }
+
+    const session = (req as any).sessionUser as SessionClaims;
+    if (cleanRole === 'admin' && session.role !== 'admin') {
+      return res.status(403).json({ error: 'فقط مدیر ارشد می‌تواند کاربر مدیر ایجاد کند.' });
+    }
+
+    const existingUsers = await getTableRows('users');
+    const duplicate = existingUsers.find(
+      (u: any) => String(u.username || '').trim().toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: `نام کاربری «${cleanUsername}» قبلاً در سامانه ثبت شده است.` });
+    }
+
+    const newId = String(id || '').trim() || `usr_${crypto.randomBytes(5).toString('hex')}`;
+    const userPayload = {
+      id: newId,
+      username: cleanUsername,
+      password: cleanPassword,
+      name: cleanName,
+      role: cleanRole,
+      ownerId: ownerId || undefined,
+      isActive: true,
+      isFirstLogin: isFirstLogin !== undefined ? Boolean(isFirstLogin) : true,
+      subscriptionStatus: subscriptionStatus || 'none',
+      subscriptionPlan: subscriptionPlan || null,
+      subscriptionStartsAt: subscriptionStartsAt || null,
+      subscriptionEndsAt: subscriptionEndsAt || null
+    };
+
+    await upsertTableRecord('users', 'insert', newId, userPayload);
+    const freshUsers = await getTableRows('users');
+    const saved = freshUsers.find((u: any) => String(u.id) === newId);
+    res.status(201).json({
+      success: true,
+      user: saved ? buildPublicUserObject(saved) : buildPublicUserObject(userPayload)
+    });
+  } catch (err: any) {
+    console.error('[POST /api/users Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در ایجاد حساب کاربری در پایگاه‌داده.' });
+  }
+});
+
+app.patch('/api/users/:id/subscription', requireRoles(['admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { subscriptionStatus, subscriptionPlan, subscriptionStartsAt, subscriptionEndsAt } = req.body || {};
+    const validStatuses = ['active', 'trial', 'expired', 'none'];
+    if (!validStatuses.includes(String(subscriptionStatus))) {
+      return res.status(400).json({ error: 'وضعیت اشتراک نامعتبر است.' });
+    }
+
+    await upsertTableRecord('users', 'update', id, {
+      subscriptionStatus,
+      subscriptionPlan: subscriptionPlan || null,
+      subscriptionStartsAt: subscriptionStartsAt || null,
+      subscriptionEndsAt: subscriptionEndsAt || null
+    });
+
+    const freshUsers = await getTableRows('users');
+    const updated = freshUsers.find((u: any) => String(u.id) === String(id));
+    if (!updated) {
+      return res.status(404).json({ error: 'کاربر مورد نظر یافت نشد.' });
+    }
+    res.json({ success: true, user: buildPublicUserObject(updated) });
+  } catch (err: any) {
+    console.error('[PATCH /api/users/:id/subscription Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در بروزرسانی اشتراک کاربر.' });
+  }
+});
+
+app.post('/api/users/:id/reset-password', requireRoles(['admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const nextPassword = toEnglishDigits(String(req.body?.password || '123')).trim() || '123';
+    await upsertTableRecord('users', 'update', id, {
+      password: nextPassword,
+      isFirstLogin: true
+    });
+    const freshUsers = await getTableRows('users');
+    const updated = freshUsers.find((u: any) => String(u.id) === String(id));
+    if (!updated) {
+      return res.status(404).json({ error: 'کاربر مورد نظر یافت نشد.' });
+    }
+    res.json({ success: true, user: buildPublicUserObject(updated) });
+  } catch (err: any) {
+    console.error('[POST /api/users/:id/reset-password Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در بازنشانی رمز عبور کاربر.' });
+  }
 });
 
 // --- Dedicated REST Endpoints for Mobile & Third-party Integrations ---
@@ -2524,6 +3212,8 @@ app.post('/api/ai/interpret-lab', async (req, res) => {
 async function startServer() {
   // تلاش برای اتصال به PostgreSQL (اولویت اول) یا MySQL پیش از شروع سرویس‌دهی (با Fallback خودکار به JSON)
   await initDatabase();
+  // همگام‌سازی خودکار باغداران موجود با جدول کاربران در دیتابیس
+  await ensureUsersForAllOwners();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

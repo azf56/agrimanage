@@ -57,8 +57,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({
   onUserUpdated
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'farmer' | 'expert' | 'staff'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const [roleType, setRoleType] = useState<'operator' | 'expert'>('operator');
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Add User Form State
   const [usernameInput, setUsernameInput] = useState('');
@@ -66,6 +68,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({
   const [nameInput, setNameInput] = useState('');
   const [nationalIdInput, setNationalIdInput] = useState('');
   const [initialSubDays, setInitialSubDays] = useState<number>(30);
+  const [isCreatingUser, setIsCreatingUser] = useState(false);
+  const [createUserError, setCreateUserError] = useState('');
+
+  // Reset Password inline confirmation
+  const [confirmResetUserId, setConfirmResetUserId] = useState<string | null>(null);
+  const [isResettingId, setIsResettingId] = useState<string | null>(null);
 
   // Admin Subscription Modal State
   const [managingUser, setManagingUser] = useState<User | null>(null);
@@ -74,9 +82,23 @@ export const UsersTab: React.FC<UsersTabProps> = ({
   const [subStartsDate, setSubStartsDate] = useState<string>('');
   const [subEndsDate, setSubEndsDate] = useState<string>('');
   const [isSavingSub, setIsSavingSub] = useState(false);
+  const [subError, setSubError] = useState('');
 
-  const handleCreateUser = (e: React.FormEvent) => {
+  const buildAuthHeaders = () => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    return headers;
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateUserError('');
+
     const now = new Date();
     const startsAt = initialSubDays > 0 ? now.toISOString() : null;
     const endsAt =
@@ -96,63 +118,113 @@ export const UsersTab: React.FC<UsersTabProps> = ({
         ? 'annual'
         : null;
 
-    if (roleType === 'operator') {
-      if (!usernameInput || !passwordInput || !nameInput) {
-        alert('لطفاً همه فیلدهای الزامی اپراتور را وارد کنید.');
-        return;
-      }
-      const newUser: User = {
-        id: Math.random().toString(36).substr(2, 9),
-        username: usernameInput,
-        password: passwordInput,
-        name: nameInput,
-        role: 'operator',
-        isFirstLogin: true,
-        subscriptionStatus,
-        subscriptionPlan,
-        subscriptionStartsAt: startsAt,
-        subscriptionEndsAt: endsAt
-      };
-      setUsers(prev => [...prev, newUser]);
-    } else {
-      // Expert
-      if (!usernameInput || !nationalIdInput || !nameInput) {
-        alert('لطفاً شماره همراه و کد ملی کارشناس را وارد کنید.');
-        return;
-      }
-      const newUser: User = {
-        id: Math.random().toString(36).substr(2, 9),
-        username: usernameInput,
-        password: nationalIdInput,
-        name: nameInput,
-        role: 'expert',
-        isFirstLogin: true,
-        subscriptionStatus,
-        subscriptionPlan,
-        subscriptionStartsAt: startsAt,
-        subscriptionEndsAt: endsAt
-      };
-      setUsers(prev => [...prev, newUser]);
+    const cleanName = nameInput.trim();
+    const cleanUsername = usernameInput.trim();
+    const cleanPassword = roleType === 'operator' ? passwordInput.trim() : nationalIdInput.trim();
+
+    if (!cleanName || !cleanUsername || !cleanPassword) {
+      setCreateUserError(
+        roleType === 'operator'
+          ? 'لطفاً همه فیلدهای الزامی اپراتور را وارد کنید.'
+          : 'لطفاً نام، شماره همراه و کد ملی کارشناس را وارد کنید.'
+      );
+      return;
     }
 
-    setShowAddModal(false);
-    setUsernameInput('');
-    setPasswordInput('');
-    setNameInput('');
-    setNationalIdInput('');
-    setInitialSubDays(30);
-    alert('حساب کاربری جدید با موفقیت ایجاد گردید.');
+    const payload = {
+      username: cleanUsername,
+      password: cleanPassword,
+      name: cleanName,
+      role: roleType,
+      isFirstLogin: true,
+      subscriptionStatus,
+      subscriptionPlan,
+      subscriptionStartsAt: startsAt,
+      subscriptionEndsAt: endsAt
+    };
+
+    setIsCreatingUser(true);
+    try {
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCreateUserError(data?.error || 'خطا در ایجاد حساب کاربری در پایگاه‌داده.');
+        return;
+      }
+      const createdUser: User = data.user || {
+        id: Math.random().toString(36).substr(2, 9),
+        ...payload
+      };
+      setUsers(prev => [...prev, createdUser]);
+      setShowAddModal(false);
+      setUsernameInput('');
+      setPasswordInput('');
+      setNameInput('');
+      setNationalIdInput('');
+      setInitialSubDays(30);
+      setStatusMessage({ type: 'success', text: `حساب کاربری «${createdUser.name}» با موفقیت در پایگاه‌داده ایجاد شد.` });
+    } catch (err) {
+      console.warn('Network error creating user, falling back to sync queue:', err);
+      const fallbackUser: User = {
+        id: 'usr_' + Math.random().toString(36).substr(2, 9),
+        ...payload
+      };
+      setUsers(prev => [...prev, fallbackUser]);
+      setShowAddModal(false);
+      setUsernameInput('');
+      setPasswordInput('');
+      setNameInput('');
+      setNationalIdInput('');
+      setInitialSubDays(30);
+      setStatusMessage({ type: 'success', text: `حساب کاربری «${fallbackUser.name}» در صف همگام‌سازی ذخیره شد.` });
+    } finally {
+      setIsCreatingUser(false);
+    }
   };
 
-  const handleResetPassword = (userId: string, username: string) => {
-    if (confirm(`آیا از بازنشانی رمز عبور کاربر "${username}" به حالت اولیه اطمینان دارید؟`)) {
+  const handleResetPassword = async (userId: string, username: string) => {
+    setIsResettingId(userId);
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}/reset-password`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+        body: JSON.stringify({ password: '123' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage({ type: 'error', text: data?.error || 'خطا در بازنشانی رمز عبور کاربر.' });
+        return;
+      }
+      const updatedUser = data.user;
+      setUsers(prev =>
+        prev.map(u => (u.id === userId ? { ...u, ...(updatedUser || {}), isFirstLogin: true } : u))
+      );
+      setConfirmResetUserId(null);
+      setStatusMessage({
+        type: 'success',
+        text: `رمز عبور حساب کاربری ${username} به رمز پیش‌فرض (123) بازنشانی شد.`
+      });
+    } catch {
       setUsers(prev => prev.map(u => (u.id === userId ? { ...u, password: '123', isFirstLogin: true } : u)));
-      alert(`رمز عبور حساب کاربری ${username} به رمز پیش‌فرض (123) تغییر یافت.`);
+      setConfirmResetUserId(null);
+      setStatusMessage({
+        type: 'success',
+        text: `رمز عبور حساب کاربری ${username} به رمز پیش‌فرض (123) تغییر یافت.`
+      });
+    } finally {
+      setIsResettingId(null);
     }
   };
 
   const openSubscriptionModal = (targetUser: User) => {
     setManagingUser(targetUser);
+    setSubError('');
     const effective = getEffectiveSubscriptionStatus(targetUser);
     setSubStatus(effective);
     setSubPlan(targetUser.subscriptionPlan || 'quarterly');
@@ -180,6 +252,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({
     e.preventDefault();
     if (!managingUser) return;
 
+    setSubError('');
     setIsSavingSub(true);
     const startsIso = subStartsDate ? `${subStartsDate}T00:00:00.000Z` : null;
     const endsIso = subEndsDate ? `${subEndsDate}T23:59:59.000Z` : null;
@@ -192,29 +265,24 @@ export const UsersTab: React.FC<UsersTabProps> = ({
     };
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest'
-      };
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
-      }
-
       const res = await fetch(`/api/users/${encodeURIComponent(managingUser.id)}/subscription`, {
         method: 'PATCH',
         credentials: 'include',
-        headers,
+        headers: buildAuthHeaders(),
         body: JSON.stringify(updatedFields)
       });
 
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const data = await res.json();
         const serverUser: User = data.user || { ...managingUser, ...updatedFields };
         setUsers(prev => prev.map(u => (u.id === managingUser.id ? { ...u, ...serverUser } : u)));
         onUserUpdated?.({ ...managingUser, ...serverUser });
         setManagingUser(null);
+        setStatusMessage({ type: 'success', text: `اشتراک کاربر «${managingUser.name}» با موفقیت ذخیره شد.` });
         return;
       }
+      setSubError(data?.error || 'خطا در ثبت وضعیت اشتراک در پایگاه‌داده.');
+      return;
     } catch (err) {
       console.warn('Offline or direct subscription update fallback:', err);
     } finally {
@@ -228,12 +296,21 @@ export const UsersTab: React.FC<UsersTabProps> = ({
     setManagingUser(null);
   };
 
-  const filteredUsers = users.filter(
-    u =>
+  const farmerCount = users.filter(u => u.role === 'farmer').length;
+  const expertCount = users.filter(u => u.role === 'expert' || u.role === 'lab').length;
+  const staffCount = users.filter(u => u.role === 'admin' || u.role === 'operator').length;
+
+  const filteredUsers = users.filter(u => {
+    const matchesSearch =
       u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      u.role.includes(searchTerm)
-  );
+      u.role.includes(searchTerm);
+    if (!matchesSearch) return false;
+    if (roleFilter === 'farmer') return u.role === 'farmer';
+    if (roleFilter === 'expert') return u.role === 'expert' || u.role === 'lab';
+    if (roleFilter === 'staff') return u.role === 'admin' || u.role === 'operator';
+    return true;
+  });
 
   return (
     <div className="space-y-6">
@@ -267,6 +344,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({
             <button
               onClick={() => {
                 setRoleType('operator');
+                setCreateUserError('');
                 setShowAddModal(true);
               }}
               className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md transition"
@@ -276,6 +354,55 @@ export const UsersTab: React.FC<UsersTabProps> = ({
           )}
         </div>
       </div>
+
+      {/* Role Filter Bar & Status Feedback */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-gray-200 shadow-sm text-xs font-black">
+          <button
+            type="button"
+            onClick={() => setRoleFilter('all')}
+            className={`px-3 py-1.5 rounded-xl transition ${roleFilter === 'all' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}`}
+          >
+            همه کاربران ({toPersianNumbers(users.length)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoleFilter('farmer')}
+            className={`px-3 py-1.5 rounded-xl transition ${roleFilter === 'farmer' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}`}
+          >
+            باغداران ({toPersianNumbers(farmerCount)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoleFilter('expert')}
+            className={`px-3 py-1.5 rounded-xl transition ${roleFilter === 'expert' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}`}
+          >
+            کارشناسان ({toPersianNumbers(expertCount)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoleFilter('staff')}
+            className={`px-3 py-1.5 rounded-xl transition ${roleFilter === 'staff' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}`}
+          >
+            اپراتور و مدیر ({toPersianNumbers(staffCount)})
+          </button>
+        </div>
+      </div>
+
+      {statusMessage && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs font-bold ${
+            statusMessage.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-700'
+          }`}
+        >
+          <span>{statusMessage.text}</span>
+          <button type="button" onClick={() => setStatusMessage(null)} className="p-1 hover:opacity-70">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Users Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -326,13 +453,34 @@ export const UsersTab: React.FC<UsersTabProps> = ({
                   </span>
 
                   {currentUser?.role === 'admin' && u.role !== 'admin' && (
-                    <button
-                      onClick={() => handleResetPassword(u.id, u.username)}
-                      className="p-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-bold transition flex items-center gap-1"
-                      title="بازیابی رمز عبور به پیش‌فرض"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" /> ریست رمز
-                    </button>
+                    confirmResetUserId === u.id ? (
+                      <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                        <button
+                          type="button"
+                          disabled={isResettingId === u.id}
+                          onClick={() => handleResetPassword(u.id, u.username)}
+                          className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-black hover:bg-amber-700 disabled:opacity-60"
+                        >
+                          {isResettingId === u.id ? '...' : 'تایید (123)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetUserId(null)}
+                          className="px-1 text-gray-600 text-[10px] font-bold"
+                        >
+                          لغو
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetUserId(u.id)}
+                        className="p-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-bold transition flex items-center gap-1"
+                        title="بازیابی رمز عبور به پیش‌فرض"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> ریست رمز
+                      </button>
+                    )
                   )}
                 </div>
 
@@ -403,6 +551,11 @@ export const UsersTab: React.FC<UsersTabProps> = ({
             </div>
 
             <form onSubmit={handleCreateUser} className="space-y-4">
+              {createUserError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold">
+                  {createUserError}
+                </div>
+              )}
               <div className="flex bg-gray-100 p-1 rounded-xl text-xs font-black mb-4">
                 <button
                   type="button"
@@ -512,9 +665,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({
               <div className="flex gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
+                  disabled={isCreatingUser}
+                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
                 >
-                  ایجاد حساب کاربری
+                  {isCreatingUser ? 'در حال ثبت در پایگاه‌داده...' : 'ایجاد حساب کاربری'}
                 </button>
                 <button
                   type="button"
@@ -551,6 +705,11 @@ export const UsersTab: React.FC<UsersTabProps> = ({
             </div>
 
             <form onSubmit={handleSaveSubscription} className="space-y-4">
+              {subError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold">
+                  {subError}
+                </div>
+              )}
               {/* Quick Presets */}
               <div className="space-y-1.5">
                 <label className="text-xs font-black text-gray-700 block">تمدید یا تغییر سریع</label>

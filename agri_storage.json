@@ -1,6 +1,60 @@
 {
   "users": [
     {
+      "id": "owner_user_own_4947cbbc04",
+      "username": "09139988776",
+      "password": "$2b$10$T3vgimJ5lulzQo/5LbNtAe760C/rKDqGBYa9qkuGwW7AbbdpdPPE2",
+      "name": "تست باغدار جدید",
+      "role": "farmer",
+      "ownerId": "own_4947cbbc04",
+      "isActive": true,
+      "isFirstLogin": true,
+      "subscriptionStatus": "trial",
+      "subscriptionPlan": "trial",
+      "subscriptionStartsAt": "2026-12-11T11:35:37.698Z",
+      "subscriptionEndsAt": "2026-12-25T11:35:37.698Z",
+      "isDeleted": true,
+      "is_deleted": 1,
+      "version": 2,
+      "updatedAt": "2026-12-11T11:35:37.921Z"
+    },
+    {
+      "id": "103",
+      "username": "09133445566",
+      "password": "$2b$10$ySDZCA0asJAKLB6S/tDb.OxM5oYmtW84DM8r3HCul6ZPSPQQWHek.",
+      "name": "محمدرضا سلطانی",
+      "role": "farmer",
+      "ownerId": "3",
+      "isActive": true,
+      "isFirstLogin": true,
+      "subscriptionStatus": "trial",
+      "subscriptionPlan": "trial",
+      "subscriptionStartsAt": "2026-12-11T11:35:25.006Z",
+      "subscriptionEndsAt": "2026-12-25T11:35:25.006Z",
+      "isDeleted": false,
+      "is_deleted": 0,
+      "version": 1,
+      "updatedAt": "2026-12-11T11:35:25.006Z"
+    },
+    {
+      "id": "102",
+      "username": "09129876543",
+      "password": "$2b$10$tz1lYcOTrTFv/3QNjBixyO8CqYjbJZNrgKFhrw.6nIrMj8yZmUSR.",
+      "name": "مهندس محمد حسینی",
+      "role": "farmer",
+      "ownerId": "2",
+      "isActive": true,
+      "isFirstLogin": true,
+      "subscriptionStatus": "trial",
+      "subscriptionPlan": "trial",
+      "subscriptionStartsAt": "2026-12-11T11:35:24.873Z",
+      "subscriptionEndsAt": "2026-12-25T11:35:24.873Z",
+      "isDeleted": false,
+      "is_deleted": 0,
+      "version": 1,
+      "updatedAt": "2026-12-11T11:35:24.877Z"
+    },
+    {
       "id": "1",
       "username": "admin",
       "password": "123",
@@ -31,6 +85,17 @@
     }
   ],
   "owners": [
+    {
+      "id": "own_4947cbbc04",
+      "name": "تست باغدار جدید",
+      "nationalId": "0929988776",
+      "mobile": "09139988776",
+      "isDeleted": true,
+      "is_deleted": 1,
+      "version": 2,
+      "updatedAt": "2026-12-11T11:35:37.920Z",
+      "userId": "owner_user_own_4947cbbc04"
+    },
     {
       "id": "1",
       "name": "حاج علی رضایی",

@@ -656,7 +656,9 @@ INSERT INTO `users` (`id`, `username`, `password_hash`, `name`, `role`, `is_acti
 ('1', 'admin', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مدیر کل سامانه باغات پسته', 'admin', 1, 0, 'active', 'annual', NOW(), DATE_ADD(NOW(), INTERVAL 365 DAY)),
 ('2', 'operator1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس رمضانی (اپراتور سامانه)', 'operator', 1, 0, 'active', 'quarterly', NOW(), DATE_ADD(NOW(), INTERVAL 90 DAY)),
 ('3', 'expert1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', 'expert', 1, 0, 'active', 'annual', NOW(), DATE_ADD(NOW(), INTERVAL 365 DAY)),
-('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی (باغدار)', 'farmer', 1, 0, 'trial', 'trial', NOW(), DATE_ADD(NOW(), INTERVAL 14 DAY))
+('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی', 'farmer', 1, 0, 'trial', 'trial', NOW(), DATE_ADD(NOW(), INTERVAL 14 DAY)),
+('102', '09129876543', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس محمد حسینی', 'farmer', 1, 0, 'trial', 'trial', NOW(), DATE_ADD(NOW(), INTERVAL 14 DAY)),
+('103', '09133445566', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'محمدرضا سلطانی', 'farmer', 1, 0, 'trial', 'trial', NOW(), DATE_ADD(NOW(), INTERVAL 14 DAY))
 ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `role` = VALUES(`role`);
 
 -- تنظیمات اولیه هوش مصنوعی و کلینیک

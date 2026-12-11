@@ -21,6 +21,11 @@ const CHRONIC_ISSUE_OPTIONS = [
 interface AraziTabProps {
   owners: Owner[];
   setOwners: (data: Owner[] | ((prev: Owner[]) => Owner[])) => void;
+  onSaveOwner?: (
+    ownerData: Partial<Owner>,
+    editingOwnerId?: string
+  ) => Promise<{ success: boolean; owner?: Owner; error?: string }>;
+  onDeleteOwner?: (ownerId: string) => Promise<{ success: boolean; error?: string }>;
   lands: Land[];
   setLands: (data: Land[] | ((prev: Land[]) => Land[])) => void;
   waterSources: WaterSource[];
@@ -39,6 +44,8 @@ interface AraziTabProps {
 export const AraziTab: React.FC<AraziTabProps> = ({
   owners,
   setOwners,
+  onSaveOwner,
+  onDeleteOwner,
   lands,
   setLands,
   waterSources,
@@ -82,6 +89,9 @@ export const AraziTab: React.FC<AraziTabProps> = ({
 
   const [showOwnerModal, setShowOwnerModal] = useState(false);
   const [editingOwner, setEditingOwner] = useState<Owner | null>(null);
+  const [isSavingOwner, setIsSavingOwner] = useState(false);
+  const [ownerFormError, setOwnerFormError] = useState('');
+  const [confirmDeleteOwnerId, setConfirmDeleteOwnerId] = useState<string | null>(null);
 
   const [showWaterModal, setShowWaterModal] = useState(false);
   const [editingWater, setEditingWater] = useState<WaterSource | null>(null);
@@ -206,11 +216,31 @@ export const AraziTab: React.FC<AraziTabProps> = ({
     setShowPriorHistorySection(false);
   };
 
-  // Handle Owner Submit
-  const handleSaveOwner = (e: React.FormEvent) => {
+  // Handle Owner Submit (persisted in DB + linked farmer user account)
+  const handleSaveOwner = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ownerForm.name || !ownerForm.nationalId || !ownerForm.mobile) {
-      alert('نام، کد ملی و شماره همراه الزامی است.');
+    setOwnerFormError('');
+    if (!ownerForm.name?.trim() || !ownerForm.nationalId?.trim() || !ownerForm.mobile?.trim()) {
+      setOwnerFormError('نام و نام خانوادگی، کد ملی و شماره همراه الزامی است.');
+      return;
+    }
+
+    if (onSaveOwner) {
+      setIsSavingOwner(true);
+      try {
+        const result = await onSaveOwner(ownerForm, editingOwner?.id);
+        if (!result.success) {
+          setOwnerFormError(result.error || 'خطا در ذخیره اطلاعات باغدار.');
+          return;
+        }
+        if (!editingOwner && result.owner) {
+          setLandForm(prev => ({ ...prev, ownerId: result.owner!.id, farmerId: result.owner!.id }));
+        }
+        setShowOwnerModal(false);
+        setEditingOwner(null);
+      } finally {
+        setIsSavingOwner(false);
+      }
       return;
     }
 
@@ -224,7 +254,6 @@ export const AraziTab: React.FC<AraziTabProps> = ({
       setOwners(prev => prev.map(o => o.id === editingOwner.id ? updatedOwner : o));
     } else {
       setOwners(prev => [...prev, updatedOwner]);
-      // If land modal was open, automatically select this new owner
       setLandForm(prev => ({ ...prev, ownerId: newOwnerId, farmerId: newOwnerId }));
     }
     setShowOwnerModal(false);
@@ -538,6 +567,7 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                           onClick={() => {
                             setEditingOwner(owner);
                             setOwnerForm(owner);
+                            setOwnerFormError('');
                             setShowOwnerModal(true);
                           }}
                           className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition"
@@ -545,17 +575,40 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
-                        <button 
-                          onClick={() => {
-                            if (confirm(`آیا از حذف مشخصات ${owner.name} مطمئن هستید؟`)) {
-                              setOwners(prev => prev.filter(o => o.id !== owner.id));
-                            }
-                          }}
-                          className="p-1.5 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition"
-                          title="حذف"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {confirmDeleteOwnerId === owner.id ? (
+                          <div className="flex items-center gap-1 bg-red-50 border border-red-200 rounded-lg px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (onDeleteOwner) {
+                                  await onDeleteOwner(owner.id);
+                                } else {
+                                  setOwners(prev => prev.filter(o => o.id !== owner.id));
+                                }
+                                setConfirmDeleteOwnerId(null);
+                              }}
+                              className="px-2 py-0.5 bg-red-600 text-white rounded text-[10px] font-black hover:bg-red-700"
+                            >
+                              تایید حذف
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOwnerId(null)}
+                              className="px-1.5 py-0.5 text-gray-600 text-[10px] font-bold hover:text-gray-900"
+                            >
+                              لغو
+                            </button>
+                          </div>
+                        ) : (
+                          <button 
+                            type="button"
+                            onClick={() => setConfirmDeleteOwnerId(owner.id)}
+                            className="p-1.5 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition"
+                            title="حذف"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1112,18 +1165,31 @@ export const AraziTab: React.FC<AraziTabProps> = ({
 
       {/* Modal: Owner */}
       {showOwnerModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6">
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-6">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 my-auto">
+            <div className="flex justify-between items-center pb-4 border-b border-gray-100 mb-5">
               <h3 className="text-lg font-black text-gray-800">
                 {editingOwner ? 'ویرایش مشخصات باغدار' : 'ثبت باغدار جدید'}
               </h3>
-              <button onClick={() => setShowOwnerModal(false)} className="p-2 text-gray-400 hover:text-gray-600">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOwnerModal(false);
+                  setOwnerFormError('');
+                }}
+                className="p-2 text-gray-400 hover:text-gray-600"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveOwner} className="space-y-4">
+              {ownerFormError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold">
+                  {ownerFormError}
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">نام و نام خانوادگی *</label>
                 <input
@@ -1173,16 +1239,24 @@ export const AraziTab: React.FC<AraziTabProps> = ({
                 />
               </div>
 
+              <div className="bg-emerald-50/80 border border-emerald-200/70 rounded-xl p-3 text-[11px] font-bold text-emerald-900">
+                با ثبت باغدار، حساب کاربری ایشان با نام کاربری (شماره همراه) و رمز عبور اولیه (کد ملی) به‌صورت خودکار در لیست کاربران ایجاد و در پایگاه‌داده ذخیره می‌شود.
+              </div>
+
               <div className="flex gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="submit"
-                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
+                  disabled={isSavingOwner}
+                  className="flex-1 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black py-3 rounded-2xl shadow-lg transition text-xs"
                 >
-                  ذخیره اطلاعات باغدار
+                  {isSavingOwner ? 'در حال ذخیره در پایگاه‌داده...' : 'ذخیره اطلاعات باغدار'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowOwnerModal(false)}
+                  onClick={() => {
+                    setShowOwnerModal(false);
+                    setOwnerFormError('');
+                  }}
                   className="px-6 bg-gray-100 text-gray-600 font-bold py-3 rounded-2xl hover:bg-gray-200 transition text-xs"
                 >
                   انصراف

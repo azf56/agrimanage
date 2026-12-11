@@ -325,6 +325,39 @@ INSERT INTO users (id, username, password, name, role, owner_id, subscription_st
 ('1', 'admin', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مدیر کل سامانه باغات پسته', 'admin', NULL, 'active', 'annual', NOW(), NOW() + INTERVAL '365 days'),
 ('2', 'operator1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس رمضانی (اپراتور سامانه)', 'operator', NULL, 'active', 'quarterly', NOW(), NOW() + INTERVAL '90 days'),
 ('3', 'expert1', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'دکتر کریمی (متخصص گیاه‌پزشکی پسته)', 'expert', NULL, 'active', 'annual', NOW(), NOW() + INTERVAL '365 days'),
-('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی (باغدار)', 'farmer', '1', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days')
+('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی', 'farmer', '1', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days'),
+('102', '09129876543', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس محمد حسینی', 'farmer', '2', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days'),
+('103', '09133445566', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'محمدرضا سلطانی', 'farmer', '3', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days')
 ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO users (id, username, password, name, role, owner_id, is_active, is_first_login, subscription_status, subscription_plan, subscription_starts_at, subscription_ends_at)
+SELECT
+  LEFT(COALESCE(NULLIF(o.user_id, ''), 'owner_user_' || o.id), 36),
+  COALESCE(NULLIF(TRIM(o.mobile), ''), 'farmer_' || o.id),
+  '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm',
+  o.name,
+  'farmer',
+  o.id,
+  TRUE,
+  TRUE,
+  'trial',
+  'trial',
+  NOW(),
+  NOW() + INTERVAL '14 days'
+FROM owners o
+WHERE COALESCE(o.is_deleted, FALSE) = FALSE
+  AND NOT EXISTS (
+    SELECT 1 FROM users u
+    WHERE COALESCE(u.is_deleted, FALSE) = FALSE
+      AND (u.owner_id = o.id OR u.id = o.user_id OR LOWER(u.username) = LOWER(TRIM(o.mobile)))
+  )
+ON CONFLICT (username) DO NOTHING;
+
+UPDATE owners o
+SET user_id = u.id
+FROM users u
+WHERE COALESCE(o.is_deleted, FALSE) = FALSE
+  AND COALESCE(u.is_deleted, FALSE) = FALSE
+  AND (u.owner_id = o.id OR LOWER(u.username) = LOWER(TRIM(o.mobile)))
+  AND COALESCE(o.user_id, '') <> u.id;
 `;
