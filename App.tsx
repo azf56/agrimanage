@@ -69,7 +69,8 @@ import {
   enqueueOfflineAction, 
   performFullSync, 
   testServerConnection,
-  getLastSyncTimeFormatted
+  getLastSyncTimeFormatted,
+  mergeDefaultLabLookups
 } from './offlineSync';
 
 export const App: React.FC = () => {
@@ -146,7 +147,7 @@ export const App: React.FC = () => {
       if (cached.labAnalyses?.length) setLabAnalyses(cached.labAnalyses);
       if (cached.tasks?.length) setTasks(cached.tasks);
       if (cached.messages?.length) setMessages(cached.messages);
-      if (cached.lookups?.length) setLookups(cached.lookups);
+      if (cached.lookups?.length) setLookups(mergeDefaultLabLookups(cached.lookups));
     }
     setPendingSyncCount(getOfflineQueue().length);
     setLastSyncTime(getLastSyncTimeFormatted());
@@ -235,7 +236,7 @@ export const App: React.FC = () => {
         if (merged.labAnalyses) setLabAnalyses(merged.labAnalyses);
         if (merged.tasks) setTasks(merged.tasks);
         if (merged.messages) setMessages(merged.messages);
-        if (merged.lookups) setLookups(merged.lookups);
+        if (merged.lookups) setLookups(mergeDefaultLabLookups(merged.lookups));
       });
 
       if (result.success) {
@@ -506,6 +507,216 @@ export const App: React.FC = () => {
       syncData('lookups', updated);
       return updated;
     });
+  };
+
+  const handleSaveLabAnalysisToDb = async (
+    analysisData: Partial<LabAnalysis>,
+    editingId?: string
+  ): Promise<{ success: boolean; analysis?: LabAnalysis; error?: string }> => {
+    if (isOnline) {
+      try {
+        const url = editingId
+          ? `${API_URL}/lab-analyses/${encodeURIComponent(editingId)}`
+          : `${API_URL}/lab-analyses`;
+        const res = await fetch(url, {
+          method: editingId ? 'PUT' : 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+          body: JSON.stringify(analysisData)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: false,
+            error: data?.error || 'خطا در ذخیره برگه آنالیز در پایگاه‌داده.'
+          };
+        }
+        const saved: LabAnalysis = data.analysis || {
+          ...(analysisData as LabAnalysis),
+          id: editingId || 'lab_' + Math.random().toString(36).substring(2, 11)
+        };
+        setLabAnalyses(prev => {
+          const next = editingId
+            ? prev.map(a => (a.id === editingId ? saved : a))
+            : [saved, ...prev];
+          saveLocalCachedData({ labAnalyses: next });
+          return next;
+        });
+        return { success: true, analysis: saved };
+      } catch (err) {
+        console.warn('Direct /api/lab-analyses request failed, falling back to offline queue:', err);
+      }
+    }
+
+    const fallbackId = editingId || 'lab_' + Math.random().toString(36).substring(2, 11);
+    const offlineRecord: LabAnalysis = {
+      ...(analysisData as LabAnalysis),
+      id: fallbackId
+    };
+    setLabAnalyses(prev => {
+      const next = editingId
+        ? prev.map(a => (a.id === editingId ? offlineRecord : a))
+        : [offlineRecord, ...prev];
+      saveLocalCachedData({ labAnalyses: next });
+      return next;
+    });
+    enqueueOfflineAction('lab_analyses', editingId ? 'update' : 'insert', fallbackId, offlineRecord);
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true, analysis: offlineRecord };
+  };
+
+  const handleDeleteLabAnalysisFromDb = async (
+    analysisId: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (isOnline) {
+      try {
+        const res = await fetch(`${API_URL}/lab-analyses/${encodeURIComponent(analysisId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: buildAuthHeaders()
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return { success: false, error: data?.error || 'خطا در حذف برگه آنالیز از پایگاه‌داده.' };
+        }
+        setLabAnalyses(prev => {
+          const next = prev.filter(a => a.id !== analysisId);
+          saveLocalCachedData({ labAnalyses: next });
+          return next;
+        });
+        return { success: true };
+      } catch (err) {
+        console.warn('Direct DELETE /api/lab-analyses failed, falling back to offline queue:', err);
+      }
+    }
+
+    setLabAnalyses(prev => {
+      const next = prev.filter(a => a.id !== analysisId);
+      saveLocalCachedData({ labAnalyses: next });
+      return next;
+    });
+    enqueueOfflineAction('lab_analyses', 'delete', analysisId, { id: analysisId });
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true };
+  };
+
+  const handleSaveLookupToDb = async (
+    itemData: Partial<LookupItem>,
+    editingId?: string
+  ): Promise<{ success: boolean; lookup?: LookupItem; error?: string }> => {
+    if (isOnline) {
+      try {
+        const url = editingId
+          ? `${API_URL}/lookups/${encodeURIComponent(editingId)}`
+          : `${API_URL}/lookups`;
+        const res = await fetch(url, {
+          method: editingId ? 'PUT' : 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+          body: JSON.stringify(itemData)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: false,
+            error: data?.error || 'خطا در ذخیره آیتم جدول پایه در پایگاه‌داده.'
+          };
+        }
+        const saved: LookupItem = data.lookup || {
+          ...(itemData as LookupItem),
+          id: editingId || 'lkp_' + Math.random().toString(36).substring(2, 11)
+        };
+        setLookups(prev => {
+          const next = editingId
+            ? prev.map(l => (l.id === editingId ? saved : l))
+            : [...prev, saved];
+          saveLocalCachedData({ lookups: next });
+          return next;
+        });
+        return { success: true, lookup: saved };
+      } catch (err) {
+        console.warn('Direct /api/lookups request failed, falling back to offline queue:', err);
+      }
+    }
+
+    const fallbackId = editingId || 'lkp_' + Math.random().toString(36).substring(2, 11);
+    const offlineItem: LookupItem = {
+      ...(itemData as LookupItem),
+      id: fallbackId
+    };
+    setLookups(prev => {
+      const next = editingId
+        ? prev.map(l => (l.id === editingId ? offlineItem : l))
+        : [...prev, offlineItem];
+      saveLocalCachedData({ lookups: next });
+      return next;
+    });
+    enqueueOfflineAction('lookups', editingId ? 'update' : 'insert', fallbackId, offlineItem);
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true, lookup: offlineItem };
+  };
+
+  const handleDeleteLookupFromDb = async (
+    lookupId: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (isOnline) {
+      try {
+        const res = await fetch(`${API_URL}/lookups/${encodeURIComponent(lookupId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: buildAuthHeaders()
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return { success: false, error: data?.error || 'خطا در حذف آیتم جدول پایه از پایگاه‌داده.' };
+        }
+        setLookups(prev => {
+          const next = prev.filter(l => l.id !== lookupId);
+          saveLocalCachedData({ lookups: next });
+          return next;
+        });
+        return { success: true };
+      } catch (err) {
+        console.warn('Direct DELETE /api/lookups failed, falling back to offline queue:', err);
+      }
+    }
+
+    setLookups(prev => {
+      const next = prev.filter(l => l.id !== lookupId);
+      saveLocalCachedData({ lookups: next });
+      return next;
+    });
+    enqueueOfflineAction('lookups', 'delete', lookupId, { id: lookupId });
+    setPendingSyncCount(getOfflineQueue().length);
+    return { success: true };
+  };
+
+  const handleResetLookupsInDb = async (): Promise<{ success: boolean; error?: string }> => {
+    if (isOnline) {
+      try {
+        const res = await fetch(`${API_URL}/lookups/reset`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders()
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: false,
+            error: data?.error || 'خطا در بازنشانی جداول پایه در پایگاه‌داده.'
+          };
+        }
+        const refreshed = mergeDefaultLabLookups(data.lookups || defaultLookupItems);
+        setLookups(refreshed);
+        saveLocalCachedData({ lookups: refreshed });
+        return { success: true };
+      } catch (err) {
+        console.warn('Direct POST /api/lookups/reset failed, falling back to sync:', err);
+      }
+    }
+
+    handleUpdateLookups(defaultLookupItems);
+    return { success: true };
   };
 
   const handleLogin = (u: User, token?: string) => {
@@ -1015,9 +1226,13 @@ export const App: React.FC = () => {
               setLabAnalyses={handleUpdateLabAnalyses}
               lands={visibleLands}
               owners={visibleOwners}
+              waterSources={visibleWaterSources}
               user={currentUser}
               lookups={lookups}
+              authToken={authToken}
               defaultOwnerId={activeDefaultOwnerId}
+              onSaveAnalysis={handleSaveLabAnalysisToDb}
+              onDeleteAnalysis={handleDeleteLabAnalysisFromDb}
             />
           )}
 
@@ -1060,6 +1275,9 @@ export const App: React.FC = () => {
               lookups={lookups}
               setLookups={handleUpdateLookups}
               user={currentUser}
+              onSaveLookup={handleSaveLookupToDb}
+              onDeleteLookup={handleDeleteLookupFromDb}
+              onResetLookups={handleResetLookupsInDb}
             />
           )}
 

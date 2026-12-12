@@ -259,12 +259,22 @@ export interface Visit {
   convertedAt?: string; // تاریخ تبدیل به دستورالعمل
 }
 
+export type LabTestType = 'water' | 'soil' | 'leaf';
+
 export interface LabAnalysis {
   id: string;
   landId: string;
+  waterSourceId?: string;
   analysisDate: string;
+  sampleDepth?: string; // عمق نمونه‌برداری خاک (مثلاً 0-30 یا 30-60 سانتی‌متر)
+  labName?: string; // نام آزمایشگاه مرجع
+  testTypes?: LabTestType[]; // انواع آزمایش انجام شده: آب، خاک، برگ
+  selectedParams?: string[]; // کلید پارامترهای انتخاب‌شده برای این آزمایش
+  waterValues?: Record<string, string | number>; // مقادیر کامل آزمایش آب (15 پارامتر)
+  soilValues?: Record<string, string | number>; // مقادیر کامل آزمایش خاک (21 پارامتر)
+  leafValues?: Record<string, string | number>; // مقادیر کامل آزمایش برگ (13 پارامتر)
   
-  // آنالیز خاک
+  // آنالیز خاک (فیلدهای اصلی برای سازگاری با نسخه‌های قبلی و گزارش‌ها)
   soilEc?: string | number;
   soilPh?: string | number;
   soilTexture?: string; // بافت خاک: شنی، لومی، رسی و...
@@ -272,7 +282,7 @@ export interface LabAnalysis {
   soilOc?: string | number; // درصد کربن آلی
   soilSar?: string | number; // نسبت جذب سدیم خاک
 
-  // آنالیز برگ
+  // آنالیز برگ (فیلدهای اصلی برای سازگاری با نسخه‌های قبلی و گزارش‌ها)
   leafN?: string | number; // ازت برگ %
   leafP?: string | number; // فسفر %
   leafRefK?: string | number; // پتاسیم %
@@ -413,14 +423,17 @@ export type ActiveTab =
   | 'lookups';
 
 export type LookupCategory = 
-  | 'pests'              // آفات پسته
-  | 'diseases'           // بیماری‌ها و عوارض
-  | 'pesticides'         // سموم، شوینده‌ها و آفت‌کش‌ها
-  | 'growth_stages'      // مراحل رشدی و فنولوژی
-  | 'rootstocks_varieties' // ارقام و پایه‌های پسته
-  | 'fertilizers'        // کودها و ترکیبات تغذیه‌ای
-  | 'irrigation_systems' // سیستم‌ها و روش‌های آبیاری
-  | 'soil_textures';     // بافت‌های خاک
+  | 'pests'                 // آفات پسته
+  | 'diseases'              // بیماری‌ها و عوارض
+  | 'pesticides'            // سموم، شوینده‌ها و آفت‌کش‌ها
+  | 'growth_stages'         // مراحل رشدی و فنولوژی
+  | 'rootstocks_varieties'  // ارقام و پایه‌های پسته
+  | 'fertilizers'           // کودها و ترکیبات تغذیه‌ای
+  | 'irrigation_systems'    // سیستم‌ها و روش‌های آبیاری
+  | 'soil_textures'         // بافت‌های خاک
+  | 'water_analysis_params' // پارامترهای آزمایش آب پسته
+  | 'soil_analysis_params'  // پارامترهای آزمایش خاک پسته
+  | 'leaf_analysis_params'; // پارامترهای آزمایش برگ پسته
 
 export interface LookupItem {
   id: string;

@@ -2,13 +2,28 @@
 // Bundled directly into dist/server.cjs so tables are auto-created on first connection.
 
 export const POSTGRES_BOOTSTRAP_SQL = `
-CREATE OR REPLACE FUNCTION set_updated_at()
-RETURNS TRIGGER AS $$
+DO $$
 BEGIN
-  NEW.updated_at = NOW();
-  RETURN NEW;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE p.proname = 'set_updated_at'
+      AND n.nspname = current_schema()
+  ) THEN
+    CREATE FUNCTION set_updated_at()
+    RETURNS TRIGGER AS $func$
+    BEGIN
+      NEW.updated_at = NOW();
+      RETURN NEW;
+    END;
+    $func$ LANGUAGE plpgsql;
+  END IF;
+EXCEPTION
+  WHEN unique_violation OR duplicate_function THEN
+    NULL;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 CREATE TABLE IF NOT EXISTS users (
   id VARCHAR(36) PRIMARY KEY,
@@ -195,7 +210,15 @@ CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks (updated_at);
 CREATE TABLE IF NOT EXISTS lab_analyses (
   id VARCHAR(36) PRIMARY KEY,
   land_id VARCHAR(36) NOT NULL,
+  water_source_id VARCHAR(36) DEFAULT NULL,
   analysis_date VARCHAR(20) NOT NULL,
+  sample_depth VARCHAR(80) DEFAULT NULL,
+  lab_name VARCHAR(150) DEFAULT NULL,
+  test_types JSONB DEFAULT NULL,
+  selected_params JSONB DEFAULT NULL,
+  water_values JSONB DEFAULT NULL,
+  soil_values JSONB DEFAULT NULL,
+  leaf_values JSONB DEFAULT NULL,
   soil_ec NUMERIC(8,2) DEFAULT NULL,
   soil_ph NUMERIC(4,2) DEFAULT NULL,
   soil_texture VARCHAR(120) DEFAULT NULL,
@@ -215,6 +238,14 @@ CREATE TABLE IF NOT EXISTS lab_analyses (
   is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
   version INTEGER NOT NULL DEFAULT 1
 );
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS water_source_id VARCHAR(36) DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS sample_depth VARCHAR(80) DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS lab_name VARCHAR(150) DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS test_types JSONB DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS selected_params JSONB DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS water_values JSONB DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS soil_values JSONB DEFAULT NULL;
+ALTER TABLE lab_analyses ADD COLUMN IF NOT EXISTS leaf_values JSONB DEFAULT NULL;
 CREATE INDEX IF NOT EXISTS idx_lab_analyses_land_id ON lab_analyses (land_id);
 CREATE INDEX IF NOT EXISTS idx_lab_analyses_updated_at ON lab_analyses (updated_at);
 
@@ -328,7 +359,7 @@ INSERT INTO users (id, username, password, name, role, owner_id, subscription_st
 ('101', '09131234567', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'حاج علی رضایی', 'farmer', '1', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days'),
 ('102', '09129876543', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'مهندس محمد حسینی', 'farmer', '2', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days'),
 ('103', '09133445566', '$2b$10$nM03cdIKoMcXhk1OfwVFdu2AYTsqV9326YIGwN4GL.g91kjcub1Bm', 'محمدرضا سلطانی', 'farmer', '3', 'trial', 'trial', NOW(), NOW() + INTERVAL '14 days')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO users (id, username, password, name, role, owner_id, is_active, is_first_login, subscription_status, subscription_plan, subscription_starts_at, subscription_ends_at)
 SELECT
@@ -351,7 +382,7 @@ WHERE COALESCE(o.is_deleted, FALSE) = FALSE
     WHERE COALESCE(u.is_deleted, FALSE) = FALSE
       AND (u.owner_id = o.id OR u.id = o.user_id OR LOWER(u.username) = LOWER(TRIM(o.mobile)))
   )
-ON CONFLICT (username) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 UPDATE owners o
 SET user_id = u.id

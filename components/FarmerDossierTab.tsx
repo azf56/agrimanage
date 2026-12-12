@@ -29,6 +29,7 @@ import {
   FileText,
   FlaskConical,
   FolderSearch,
+  Layers,
   Lock,
   MapPin,
   MessageSquare,
@@ -54,6 +55,51 @@ import {
 } from '../jalaliDate';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { StorePrescriptionModal } from './StorePrescriptionModal';
+import { defaultLookupItems } from '../defaultLookups';
+
+const DOSSIER_LAB_PARAM_META = new Map(
+  defaultLookupItems
+    .filter(
+      item =>
+        (item.category === 'water_analysis_params' ||
+          item.category === 'soil_analysis_params' ||
+          item.category === 'leaf_analysis_params') &&
+        item.code
+    )
+    .map(item => [item.code!, item])
+);
+
+function formatLabUnit(tag?: string): string {
+  if (!tag) return '';
+  const unit = tag.split('|')[0].replace(/^واحد:\s*/i, '').trim();
+  return unit === '-' ? '' : unit;
+}
+
+function hydrateDossierAnalysis(a: LabAnalysis) {
+  const water: Record<string, string | number> = { ...(a.waterValues || {}) };
+  const soil: Record<string, string | number> = { ...(a.soilValues || {}) };
+  if (a.soilEc !== undefined && a.soilEc !== '' && soil.soilEc === undefined) soil.soilEc = a.soilEc;
+  if (a.soilPh !== undefined && a.soilPh !== '' && soil.soilPh === undefined) soil.soilPh = a.soilPh;
+  if (a.soilTexture && !soil.soilTexture) soil.soilTexture = a.soilTexture;
+  if (a.soilTnv !== undefined && a.soilTnv !== '' && soil.soilTnv === undefined) soil.soilTnv = a.soilTnv;
+  if (a.soilOc !== undefined && a.soilOc !== '' && soil.soilOc === undefined) soil.soilOc = a.soilOc;
+  if (a.soilSar !== undefined && a.soilSar !== '' && soil.soilSar === undefined) soil.soilSar = a.soilSar;
+
+  const leaf: Record<string, string | number> = { ...(a.leafValues || {}) };
+  if (a.leafN !== undefined && a.leafN !== '' && leaf.leafN === undefined) leaf.leafN = a.leafN;
+  if (a.leafP !== undefined && a.leafP !== '' && leaf.leafP === undefined) leaf.leafP = a.leafP;
+  if (a.leafRefK !== undefined && a.leafRefK !== '' && leaf.leafRefK === undefined) leaf.leafRefK = a.leafRefK;
+  if (a.leafFe !== undefined && a.leafFe !== '' && leaf.leafFe === undefined) leaf.leafFe = a.leafFe;
+  if (a.leafZn !== undefined && a.leafZn !== '' && leaf.leafZn === undefined) leaf.leafZn = a.leafZn;
+  if (a.leafB !== undefined && a.leafB !== '' && leaf.leafB === undefined) leaf.leafB = a.leafB;
+
+  const types: string[] = Array.isArray(a.testTypes) && a.testTypes.length > 0 ? [...a.testTypes] : [];
+  if (Object.keys(water).length > 0 && !types.includes('water')) types.push('water');
+  if (Object.keys(soil).length > 0 && !types.includes('soil')) types.push('soil');
+  if (Object.keys(leaf).length > 0 && !types.includes('leaf')) types.push('leaf');
+
+  return { water, soil, leaf, types };
+}
 
 export type DossierInternalTab = 'lands' | 'visits' | 'analyses' | 'tasks' | 'chat';
 
@@ -1140,62 +1186,107 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredAnalyses.map(analysis => (
+                  {filteredAnalyses.map(analysis => {
+                    const h = hydrateDossierAnalysis(analysis);
+                    return (
                     <div
                       key={analysis.id}
                       onClick={() => setViewingAnalysis(analysis)}
                       className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 shadow-xs cursor-pointer hover:border-purple-300 transition space-y-3"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-black text-gray-900">
-                          {getLandName(analysis.landId)}
-                        </span>
-                        <span className="text-xs font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2.5 py-1 rounded-xl">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-black text-gray-900 truncate">
+                            {getLandName(analysis.landId)}
+                          </span>
+                          {h.types.map(t => (
+                            <span
+                              key={t}
+                              className={`text-[10px] font-black px-2 py-0.5 rounded-md border ${
+                                t === 'water'
+                                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                  : t === 'soil'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {t === 'water' ? 'آب' : t === 'soil' ? 'خاک' : 'برگ'}
+                            </span>
+                          ))}
+                        </div>
+                        <span className="text-xs font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2.5 py-1 rounded-xl shrink-0">
                           {toPersianNumbers(analysis.analysisDate)}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                        <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
-                          <div className="text-[10px] text-amber-800 font-bold">EC خاک</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.soilEc ?? '---'}
+                      {Object.keys(h.water).length > 0 && (
+                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="bg-sky-50/70 rounded-xl p-2 border border-sky-100">
+                            <div className="text-[10px] text-sky-800 font-bold">EC آب</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.water.waterEc ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-sky-50/70 rounded-xl p-2 border border-sky-100">
+                            <div className="text-[10px] text-sky-800 font-bold">SAR آب</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.water.waterSar ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-sky-50/70 rounded-xl p-2 border border-sky-100">
+                            <div className="text-[10px] text-sky-800 font-bold">بور آب (B)</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.water.waterB ?? '---'}
+                            </div>
                           </div>
                         </div>
-                        <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
-                          <div className="text-[10px] text-amber-800 font-bold">pH خاک</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.soilPh ?? '---'}
-                          </div>
-                        </div>
-                        <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
-                          <div className="text-[10px] text-amber-800 font-bold">SAR خاک</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.soilSar ?? '---'}
-                          </div>
-                        </div>
-                      </div>
+                      )}
 
-                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                        <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
-                          <div className="text-[10px] text-emerald-800 font-bold">ازت (N%)</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.leafN ?? '---'}
+                      {Object.keys(h.soil).length > 0 && (
+                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
+                            <div className="text-[10px] text-amber-800 font-bold">EC خاک</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.soil.soilEc ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
+                            <div className="text-[10px] text-amber-800 font-bold">pH خاک</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.soil.soilPh ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-amber-50/70 rounded-xl p-2 border border-amber-100">
+                            <div className="text-[10px] text-amber-800 font-bold">SAR خاک</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.soil.soilSar ?? '---'}
+                            </div>
                           </div>
                         </div>
-                        <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
-                          <div className="text-[10px] text-emerald-800 font-bold">پتاسیم (K%)</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.leafRefK ?? '---'}
+                      )}
+
+                      {Object.keys(h.leaf).length > 0 && (
+                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
+                            <div className="text-[10px] text-emerald-800 font-bold">ازت (N%)</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.leaf.leafN ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
+                            <div className="text-[10px] text-emerald-800 font-bold">پتاسیم (K%)</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.leaf.leafRefK ?? '---'}
+                            </div>
+                          </div>
+                          <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
+                            <div className="text-[10px] text-emerald-800 font-bold">روی (Zn)</div>
+                            <div className="font-black font-mono text-gray-900">
+                              {h.leaf.leafZn ?? '---'}
+                            </div>
                           </div>
                         </div>
-                        <div className="bg-emerald-50/70 rounded-xl p-2 border border-emerald-100">
-                          <div className="text-[10px] text-emerald-800 font-bold">روی (Zn)</div>
-                          <div className="font-black font-mono text-gray-900">
-                            {analysis.leafZn ?? '---'}
-                          </div>
-                        </div>
-                      </div>
+                      )}
 
                       {analysis.leafInterpretation && (
                         <p className="text-xs font-bold text-gray-700 bg-gray-50 rounded-xl p-2.5 line-clamp-2">
@@ -1210,7 +1301,7 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
                         </span>
                       </div>
                     </div>
-                  ))}
+                  )})}
                 </div>
               )}
 
@@ -1763,134 +1854,113 @@ export const FarmerDossierTab: React.FC<FarmerDossierTabProps> = ({
       )}
 
       {/* Lab Analysis Detail Modal */}
-      {viewingAnalysis && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="sticky top-0 bg-white border-b border-gray-100 px-5 py-4 flex items-center justify-between z-10">
-              <div>
-                <h3 className="text-sm sm:text-base font-black text-gray-900">
-                  برگه آنالیز {getLandName(viewingAnalysis.landId)}
-                </h3>
-                <span className="text-xs font-mono font-bold text-purple-700">
-                  تاریخ آزمایش: {toPersianNumbers(viewingAnalysis.analysisDate)}
-                </span>
-              </div>
-              <button
-                onClick={() => setViewingAnalysis(null)}
-                className="p-2 bg-gray-100 rounded-xl text-gray-500 hover:text-gray-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {viewingAnalysis && (() => {
+        const h = hydrateDossierAnalysis(viewingAnalysis);
+        const waterEntries = Object.entries(h.water);
+        const soilEntries = Object.entries(h.soil);
+        const leafEntries = Object.entries(h.leaf);
+        const renderEntries = (
+          entries: Array<[string, string | number]>,
+          boxClass: string,
+          labelClass: string
+        ) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {entries.map(([code, val]) => {
+              const meta = DOSSIER_LAB_PARAM_META.get(code);
+              const unit = formatLabUnit(meta?.tag);
+              return (
+                <div key={code} className={`${boxClass} p-3 rounded-2xl`}>
+                  <span className={`text-[10px] font-bold block ${labelClass}`}>
+                    {meta?.title || code}
+                  </span>
+                  <span className="font-black font-mono text-gray-900" dir="ltr">
+                    {String(val)} {unit}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        );
 
-            <div className="p-5 space-y-4 text-xs">
-              <div>
-                <h4 className="font-black text-amber-800 mb-2">نتایج آنالیز خاک</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">EC (شوری)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.soilEc ?? '---'} dS/m
+        return (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+              <div className="sticky top-0 bg-white border-b border-gray-100 px-5 py-4 flex items-center justify-between z-10">
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-gray-900">
+                    برگه آنالیز {getLandName(viewingAnalysis.landId)}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-gray-500 mt-0.5">
+                    <span className="font-mono text-purple-700">
+                      تاریخ آزمایش: {toPersianNumbers(viewingAnalysis.analysisDate)}
                     </span>
-                  </div>
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">اسیدیته (pH)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.soilPh ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">SAR خاک</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.soilSar ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">بافت خاک</span>
-                    <span className="font-black text-gray-900">
-                      {viewingAnalysis.soilTexture || '---'}
-                    </span>
-                  </div>
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">آهک کل (TNV%)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.soilTnv ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-amber-800 block">کربن آلی (OC%)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.soilOc ?? '---'}
-                    </span>
+                    {viewingAnalysis.sampleDepth && <span>· عمق: {viewingAnalysis.sampleDepth}</span>}
+                    {viewingAnalysis.labName && <span>· آزمایشگاه: {viewingAnalysis.labName}</span>}
                   </div>
                 </div>
-              </div>
-
-              <div>
-                <h4 className="font-black text-emerald-800 mb-2">نتایج آنالیز برگ</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">ازت (N%)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafN ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">فسفر (P%)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafP ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">پتاسیم (K%)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafRefK ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">آهن (Fe ppm)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafFe ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">روی (Zn ppm)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafZn ?? '---'}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-2xl">
-                    <span className="text-[10px] text-emerald-800 block">بور (B ppm)</span>
-                    <span className="font-black font-mono text-gray-900">
-                      {viewingAnalysis.leafB ?? '---'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {viewingAnalysis.leafInterpretation && (
-                <div className="bg-purple-50 border border-purple-200 rounded-2xl p-4 space-y-1">
-                  <span className="font-black text-purple-900 block">تفسیر تغذیه‌ای آزمایشگاه</span>
-                  <p className="font-bold text-gray-800 leading-relaxed">
-                    {viewingAnalysis.leafInterpretation}
-                  </p>
-                </div>
-              )}
-
-              {viewingAnalysis.attachment?.data && (
-                <a
-                  href={viewingAnalysis.attachment.data}
-                  download={viewingAnalysis.attachment.name || 'lab-analysis'}
-                  className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 py-3 px-4 rounded-2xl font-black flex items-center justify-center gap-2 transition"
+                <button
+                  onClick={() => setViewingAnalysis(null)}
+                  className="p-2 bg-gray-100 rounded-xl text-gray-500 hover:text-gray-800"
                 >
-                  <FileText className="w-4 h-4 text-purple-700" />
-                  دانلود فایل پیوست ({viewingAnalysis.attachment.name})
-                </a>
-              )}
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                {waterEntries.length > 0 && (
+                  <div>
+                    <h4 className="font-black text-sky-800 mb-2 flex items-center gap-1.5">
+                      <Droplets className="w-4 h-4" />
+                      نتایج آنالیز آب آبیاری ({toPersianNumbers(waterEntries.length)} شاخص)
+                    </h4>
+                    {renderEntries(waterEntries, 'bg-sky-50/70 border border-sky-100', 'text-sky-800')}
+                  </div>
+                )}
+
+                {soilEntries.length > 0 && (
+                  <div>
+                    <h4 className="font-black text-amber-800 mb-2 flex items-center gap-1.5">
+                      <Layers className="w-4 h-4" />
+                      نتایج آنالیز خاک ({toPersianNumbers(soilEntries.length)} شاخص)
+                    </h4>
+                    {renderEntries(soilEntries, 'bg-amber-50/70 border border-amber-100', 'text-amber-800')}
+                  </div>
+                )}
+
+                {leafEntries.length > 0 && (
+                  <div>
+                    <h4 className="font-black text-emerald-800 mb-2 flex items-center gap-1.5">
+                      <Sprout className="w-4 h-4" />
+                      نتایج آنالیز برگ ({toPersianNumbers(leafEntries.length)} شاخص)
+                    </h4>
+                    {renderEntries(leafEntries, 'bg-emerald-50/70 border border-emerald-100', 'text-emerald-800')}
+                  </div>
+                )}
+
+                {viewingAnalysis.leafInterpretation && (
+                  <div className="bg-purple-50 border border-purple-200 rounded-2xl p-4 space-y-1">
+                    <span className="font-black text-purple-900 block">تفسیر تغذیه‌ای آزمایشگاه</span>
+                    <p className="font-bold text-gray-800 leading-relaxed whitespace-pre-line">
+                      {viewingAnalysis.leafInterpretation}
+                    </p>
+                  </div>
+                )}
+
+                {viewingAnalysis.attachment?.data && (
+                  <a
+                    href={viewingAnalysis.attachment.data}
+                    download={viewingAnalysis.attachment.name || 'lab-analysis'}
+                    className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 py-3 px-4 rounded-2xl font-black flex items-center justify-center gap-2 transition"
+                  >
+                    <FileText className="w-4 h-4 text-purple-700" />
+                    دانلود فایل پیوست ({viewingAnalysis.attachment.name})
+                  </a>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Task Detail Modal */}
       {viewingTask && (

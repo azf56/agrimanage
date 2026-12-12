@@ -1168,6 +1168,25 @@ function mapVisitRowToEntity(r: RowDataPacket): Visit {
 // ------------------------------------------------------------------------------
 // Lab Analyses Repository
 // ------------------------------------------------------------------------------
+const parseJsonSafe = <T,>(raw: any): T | undefined => {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  if (typeof raw === 'object') return raw as T;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
+
+const stringifyJsonCol = (val: unknown): string | null => {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'string') return val;
+  return JSON.stringify(val);
+};
+
 export const LabAnalysesRepo = {
   async getAll(since?: string): Promise<LabAnalysis[]> {
     const p = getPool();
@@ -1182,7 +1201,15 @@ export const LabAnalysesRepo = {
     return rows.map(r => ({
       id: r.id,
       landId: r.land_id,
+      waterSourceId: r.water_source_id || undefined,
       analysisDate: toJalaliString(r.analysis_date),
+      sampleDepth: r.sample_depth || undefined,
+      labName: r.lab_name || undefined,
+      testTypes: parseJsonSafe<LabAnalysis['testTypes']>(r.test_types),
+      selectedParams: parseJsonSafe<string[]>(r.selected_params),
+      waterValues: parseJsonSafe<Record<string, string | number>>(r.water_values),
+      soilValues: parseJsonSafe<Record<string, string | number>>(r.soil_values),
+      leafValues: parseJsonSafe<Record<string, string | number>>(r.leaf_values),
       soilEc: r.soil_ec !== null ? Number(r.soil_ec) : undefined,
       soilPh: r.soil_ph !== null ? Number(r.soil_ph) : undefined,
       soilTexture: r.soil_texture || undefined,
@@ -1205,14 +1232,27 @@ export const LabAnalysesRepo = {
     const gDate = toGregorianDate(la.analysisDate) || new Date().toISOString().slice(0, 10);
     await p.query(
       `INSERT INTO lab_analyses (
-        id, land_id, analysis_date,
+        id, land_id, water_source_id, analysis_date, sample_depth, lab_name,
+        test_types, selected_params, water_values, soil_values, leaf_values,
         soil_ec, soil_ph, soil_texture, soil_tnv, soil_oc, soil_sar,
         leaf_n, leaf_p, leaf_ref_k, leaf_fe, leaf_zn, leaf_b,
         leaf_interpretation
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE analysis_date = VALUES(analysis_date), is_deleted = 0`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        water_source_id = VALUES(water_source_id),
+        analysis_date = VALUES(analysis_date),
+        sample_depth = VALUES(sample_depth),
+        lab_name = VALUES(lab_name),
+        test_types = VALUES(test_types),
+        selected_params = VALUES(selected_params),
+        water_values = VALUES(water_values),
+        soil_values = VALUES(soil_values),
+        leaf_values = VALUES(leaf_values),
+        is_deleted = 0`,
       [
-        id, la.landId || '1', gDate,
+        id, la.landId || '1', cleanVal(la.waterSourceId), gDate, cleanVal(la.sampleDepth), cleanVal(la.labName),
+        stringifyJsonCol(la.testTypes), stringifyJsonCol(la.selectedParams),
+        stringifyJsonCol(la.waterValues), stringifyJsonCol(la.soilValues), stringifyJsonCol(la.leafValues),
         cleanVal(la.soilEc), cleanVal(la.soilPh), cleanVal(la.soilTexture),
         cleanVal(la.soilTnv), cleanVal(la.soilOc), cleanVal(la.soilSar),
         cleanVal(la.leafN), cleanVal(la.leafP), cleanVal(la.leafRefK),
@@ -1235,6 +1275,9 @@ export const LabAnalysesRepo = {
 
     const fieldMap: Record<string, string> = {
       landId: 'land_id',
+      waterSourceId: 'water_source_id',
+      sampleDepth: 'sample_depth',
+      labName: 'lab_name',
       soilEc: 'soil_ec',
       soilPh: 'soil_ph',
       soilTexture: 'soil_texture',
@@ -1250,6 +1293,14 @@ export const LabAnalysesRepo = {
       leafInterpretation: 'leaf_interpretation'
     };
 
+    const jsonFieldMap: Record<string, string> = {
+      testTypes: 'test_types',
+      selectedParams: 'selected_params',
+      waterValues: 'water_values',
+      soilValues: 'soil_values',
+      leafValues: 'leaf_values'
+    };
+
     if (fields.analysisDate !== undefined) {
       updates.push('analysis_date = ?');
       values.push(toGregorianDate(fields.analysisDate));
@@ -1259,6 +1310,13 @@ export const LabAnalysesRepo = {
       if ((fields as any)[key] !== undefined) {
         updates.push(`${col} = ?`);
         values.push(cleanVal((fields as any)[key]));
+      }
+    }
+
+    for (const [key, col] of Object.entries(jsonFieldMap)) {
+      if ((fields as any)[key] !== undefined) {
+        updates.push(`${col} = ?`);
+        values.push(stringifyJsonCol((fields as any)[key]));
       }
     }
 
@@ -1506,6 +1564,10 @@ export const LookupsRepo = {
 
     if (fields.title !== undefined) { updates.push('title = ?'); values.push(fields.title); }
     if (fields.category !== undefined) { updates.push('category = ?'); values.push(fields.category); }
+    if (fields.code !== undefined) { updates.push('code = ?'); values.push(cleanVal(fields.code)); }
+    if (fields.scientificName !== undefined) { updates.push('scientific_name = ?'); values.push(cleanVal(fields.scientificName)); }
+    if (fields.recommendedStage !== undefined) { updates.push('recommended_stage = ?'); values.push(cleanVal(fields.recommendedStage)); }
+    if (fields.tag !== undefined) { updates.push('tag = ?'); values.push(cleanVal(fields.tag)); }
     if (fields.description !== undefined) { updates.push('description = ?'); values.push(cleanVal(fields.description)); }
     if (fields.isActive !== undefined) { updates.push('is_active = ?'); values.push(fields.isActive ? 1 : 0); }
     if (fields.order !== undefined) { updates.push('sort_order = ?'); values.push(fields.order); }

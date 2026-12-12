@@ -25,6 +25,65 @@ import {
   Download
 } from 'lucide-react';
 import { getTodayJalali, parseJalaliString, toPersianNumbers } from '../jalaliDate';
+import { defaultLookupItems } from '../defaultLookups';
+
+const LAB_PARAM_META = new Map(
+  defaultLookupItems
+    .filter(
+      item =>
+        (item.category === 'water_analysis_params' ||
+          item.category === 'soil_analysis_params' ||
+          item.category === 'leaf_analysis_params') &&
+        item.code
+    )
+    .map(item => [item.code!, item])
+);
+
+function formatUnitFromTag(tag?: string): string {
+  if (!tag) return '';
+  const unit = tag.split('|')[0].replace(/^واحد:\s*/i, '').trim();
+  return unit === '-' ? '' : unit;
+}
+
+function getMergedAnalysisMaps(a: LabAnalysis) {
+  const water: Record<string, string | number> = { ...(a.waterValues || {}) };
+  const soil: Record<string, string | number> = { ...(a.soilValues || {}) };
+  if (a.soilEc !== undefined && a.soilEc !== '' && soil.soilEc === undefined) soil.soilEc = a.soilEc;
+  if (a.soilPh !== undefined && a.soilPh !== '' && soil.soilPh === undefined) soil.soilPh = a.soilPh;
+  if (a.soilTexture && !soil.soilTexture) soil.soilTexture = a.soilTexture;
+  if (a.soilTnv !== undefined && a.soilTnv !== '' && soil.soilTnv === undefined) soil.soilTnv = a.soilTnv;
+  if (a.soilOc !== undefined && a.soilOc !== '' && soil.soilOc === undefined) soil.soilOc = a.soilOc;
+  if (a.soilSar !== undefined && a.soilSar !== '' && soil.soilSar === undefined) soil.soilSar = a.soilSar;
+
+  const leaf: Record<string, string | number> = { ...(a.leafValues || {}) };
+  if (a.leafN !== undefined && a.leafN !== '' && leaf.leafN === undefined) leaf.leafN = a.leafN;
+  if (a.leafP !== undefined && a.leafP !== '' && leaf.leafP === undefined) leaf.leafP = a.leafP;
+  if (a.leafRefK !== undefined && a.leafRefK !== '' && leaf.leafRefK === undefined) leaf.leafRefK = a.leafRefK;
+  if (a.leafFe !== undefined && a.leafFe !== '' && leaf.leafFe === undefined) leaf.leafFe = a.leafFe;
+  if (a.leafZn !== undefined && a.leafZn !== '' && leaf.leafZn === undefined) leaf.leafZn = a.leafZn;
+  if (a.leafB !== undefined && a.leafB !== '' && leaf.leafB === undefined) leaf.leafB = a.leafB;
+
+  const types: string[] = Array.isArray(a.testTypes) && a.testTypes.length > 0 ? [...a.testTypes] : [];
+  if (Object.keys(water).length > 0 && !types.includes('water')) types.push('water');
+  if (Object.keys(soil).length > 0 && !types.includes('soil')) types.push('soil');
+  if (Object.keys(leaf).length > 0 && !types.includes('leaf')) types.push('leaf');
+
+  return { water, soil, leaf, types };
+}
+
+function buildExtraParamsText(
+  map: Record<string, string | number>,
+  excludeKeys: Set<string>
+): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (excludeKeys.has(k) || v === undefined || v === null || String(v).trim() === '') continue;
+    const meta = LAB_PARAM_META.get(k);
+    const unit = formatUnitFromTag(meta?.tag);
+    parts.push(`${meta?.title || k}: ${v}${unit ? ` ${unit}` : ''}`);
+  }
+  return parts.join(' | ');
+}
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -176,13 +235,28 @@ export const LandDossierModal: React.FC<LandDossierModalProps> = ({
     }
 
     for (const a of landAnalyses) {
+      const { water, soil, leaf, types } = getMergedAnalysisMaps(a);
+      const typeNames = types
+        .map(t => (t === 'water' ? 'آب' : t === 'soil' ? 'خاک' : 'برگ'))
+        .join('، ');
+      const subParts: string[] = [];
+      if (Object.keys(water).length > 0) {
+        subParts.push(`آب (ECw: ${water.waterEc ?? '---'} | SAR: ${water.waterSar ?? '---'} | B: ${water.waterB ?? '---'})`);
+      }
+      if (Object.keys(soil).length > 0) {
+        subParts.push(`خاک (EC: ${soil.soilEc ?? '---'} | pH: ${soil.soilPh ?? '---'})`);
+      }
+      if (Object.keys(leaf).length > 0) {
+        subParts.push(`برگ (N: ${leaf.leafN ?? '---'}% | K: ${leaf.leafRefK ?? '---'}% | Zn: ${leaf.leafZn ?? '---'})`);
+      }
+
       entries.push({
         id: `analysis-${a.id}`,
         type: 'analysis',
         date: a.analysisDate || '---',
         sortKey: getJalaliSortKey(a.analysisDate),
-        title: 'ثبت نتایج آنالیز آزمایشگاهی خاک و برگ',
-        subtitle: `خاک (EC: ${a.soilEc ?? '---'} | pH: ${a.soilPh ?? '---'}) — برگ (N: ${a.leafN ?? '---'}% | K: ${a.leafRefK ?? '---'}% | Zn: ${a.leafZn ?? '---'})`,
+        title: `ثبت نتایج آنالیز آزمایشگاهی (${typeNames || 'خاک و برگ'})`,
+        subtitle: subParts.join(' — '),
         description: a.leafInterpretation || '',
         statusLabel: 'آزمایشگاه',
         statusTone: 'blue'
@@ -354,37 +428,67 @@ export const LandDossierModal: React.FC<LandDossierModalProps> = ({
     const analysesSectionHtml = sections.analyses
       ? `
       <section class="section avoid-break">
-        <div class="section-header"><h3>سوابق آنالیز خاک و برگ (${escapeHtml(toPersianNumbers(landAnalyses.length))} برگه)</h3></div>
+        <div class="section-header"><h3>سوابق آزمایش‌های آب، خاک و برگ (${escapeHtml(toPersianNumbers(landAnalyses.length))} برگه)</h3></div>
         ${
           landAnalyses.length > 0
             ? `
           <table>
             <thead>
               <tr>
-                <th>تاریخ</th><th>EC خاک</th><th>pH خاک</th><th>بافت / آهک</th>
+                <th>تاریخ / نوع</th><th>آب (ECw / pH / SAR)</th><th>EC خاک</th><th>pH خاک</th><th>بافت / آهک</th>
                 <th>N%</th><th>P%</th><th>K%</th><th>Fe / Zn / B</th>
               </tr>
             </thead>
             <tbody>
               ${landAnalyses
-                .map(
-                  a => `
+                .map(a => {
+                  const { water, soil, leaf, types } = getMergedAnalysisMaps(a);
+                  const typeLabel = types
+                    .map(t => (t === 'water' ? 'آب' : t === 'soil' ? 'خاک' : 'برگ'))
+                    .join('، ');
+                  const extraWater = buildExtraParamsText(water, new Set(['waterEc', 'waterPh', 'waterSar']));
+                  const extraSoil = buildExtraParamsText(
+                    soil,
+                    new Set(['soilEc', 'soilPh', 'soilTexture', 'soilTnv', 'soilOc', 'soilSar'])
+                  );
+                  const extraLeaf = buildExtraParamsText(
+                    leaf,
+                    new Set(['leafN', 'leafP', 'leafRefK', 'leafFe', 'leafZn', 'leafB'])
+                  );
+                  const extraText = [
+                    extraWater ? `سایر شاخص‌های آب: ${extraWater}` : '',
+                    extraSoil ? `سایر شاخص‌های خاک: ${extraSoil}` : '',
+                    extraLeaf ? `سایر شاخص‌های برگ: ${extraLeaf}` : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' — ');
+                  const waterCell =
+                    Object.keys(water).length > 0
+                      ? `${escapeHtml(water.waterEc ?? '-')} / ${escapeHtml(water.waterPh ?? '-')} / ${escapeHtml(water.waterSar ?? '-')}`
+                      : '---';
+                  return `
                 <tr>
-                  <td>${escapeHtml(a.analysisDate)}</td>
-                  <td>${escapeHtml(a.soilEc ?? '---')}</td>
-                  <td>${escapeHtml(a.soilPh ?? '---')}</td>
-                  <td>${escapeHtml(a.soilTexture || '---')} ${a.soilTnv !== undefined ? `(${escapeHtml(a.soilTnv)}%)` : ''}</td>
-                  <td>${escapeHtml(a.leafN ?? '---')}</td>
-                  <td>${escapeHtml(a.leafP ?? '---')}</td>
-                  <td>${escapeHtml(a.leafRefK ?? '---')}</td>
-                  <td>${escapeHtml(a.leafFe ?? '-')} / ${escapeHtml(a.leafZn ?? '-')} / ${escapeHtml(a.leafB ?? '-')}</td>
+                  <td>${escapeHtml(a.analysisDate)}<div style="font-size:10px;color:#047857;">${escapeHtml(typeLabel)}</div></td>
+                  <td dir="ltr">${waterCell}</td>
+                  <td>${escapeHtml(soil.soilEc ?? '---')}</td>
+                  <td>${escapeHtml(soil.soilPh ?? '---')}</td>
+                  <td>${escapeHtml(soil.soilTexture || '---')} ${soil.soilTnv !== undefined ? `(${escapeHtml(soil.soilTnv)}%)` : ''}</td>
+                  <td>${escapeHtml(leaf.leafN ?? '---')}</td>
+                  <td>${escapeHtml(leaf.leafP ?? '---')}</td>
+                  <td>${escapeHtml(leaf.leafRefK ?? '---')}</td>
+                  <td>${escapeHtml(leaf.leafFe ?? '-')} / ${escapeHtml(leaf.leafZn ?? '-')} / ${escapeHtml(leaf.leafB ?? '-')}</td>
                 </tr>
                 ${
-                  a.leafInterpretation
-                    ? `<tr><td colspan="8" style="text-align:right;background:#faf5ff;"><strong>تفسیر آزمایشگاه:</strong> ${escapeHtml(a.leafInterpretation)}</td></tr>`
+                  extraText
+                    ? `<tr><td colspan="9" style="text-align:right;background:#f8fafc;font-size:10px;">${escapeHtml(extraText)}</td></tr>`
                     : ''
-                }`
-                )
+                }
+                ${
+                  a.leafInterpretation
+                    ? `<tr><td colspan="9" style="text-align:right;background:#faf5ff;"><strong>تفسیر آزمایشگاه:</strong> ${escapeHtml(a.leafInterpretation)}</td></tr>`
+                    : ''
+                }`;
+                })
                 .join('')}
             </tbody>
           </table>`
@@ -1314,12 +1418,12 @@ export const LandDossierModal: React.FC<LandDossierModalProps> = ({
             </section>
           )}
 
-          {/* ۷. جدول مقایسه‌ای سوابق آنالیز خاک و برگ */}
+          {/* ۷. جدول مقایسه‌ای سوابق آنالیز آب، خاک و برگ */}
           {sections.analyses && (
             <section className="rounded-3xl border border-gray-200 p-4 sm:p-5 space-y-3 print:rounded-xl print:border-gray-300 print-avoid-break">
               <h3 className="text-sm font-black text-gray-900 flex items-center gap-2 border-b border-gray-100 pb-2.5">
                 <FlaskConical className="w-4 h-4 text-purple-700" />
-                <span>سوابق آزمایش‌های خاک و برگ ({toPersianNumbers(landAnalyses.length)} برگه)</span>
+                <span>سوابق آزمایش‌های آب، خاک و برگ ({toPersianNumbers(landAnalyses.length)} برگه)</span>
               </h3>
 
               {landAnalyses.length > 0 ? (
@@ -1327,7 +1431,8 @@ export const LandDossierModal: React.FC<LandDossierModalProps> = ({
                   <table className="w-full text-[11px] border-collapse">
                     <thead>
                       <tr className="bg-gray-100 text-gray-700 font-black">
-                        <th className="p-2 border border-gray-200 text-right">تاریخ</th>
+                        <th className="p-2 border border-gray-200 text-right">تاریخ / نوع</th>
+                        <th className="p-2 border border-gray-200 text-center">آب (ECw / pH / SAR)</th>
                         <th className="p-2 border border-gray-200 text-center">EC خاک</th>
                         <th className="p-2 border border-gray-200 text-center">pH خاک</th>
                         <th className="p-2 border border-gray-200 text-center">بافت / آهک</th>
@@ -1338,32 +1443,65 @@ export const LandDossierModal: React.FC<LandDossierModalProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {landAnalyses.map(a => (
-                        <React.Fragment key={a.id}>
-                          <tr className="bg-white font-bold text-gray-800">
-                            <td className="p-2 border border-gray-200 font-mono whitespace-nowrap">{a.analysisDate}</td>
-                            <td className="p-2 border border-gray-200 text-center">{a.soilEc ?? '---'}</td>
-                            <td className="p-2 border border-gray-200 text-center">{a.soilPh ?? '---'}</td>
-                            <td className="p-2 border border-gray-200 text-center">
-                              {a.soilTexture || '---'} {a.soilTnv !== undefined ? `(${a.soilTnv}%)` : ''}
-                            </td>
-                            <td className="p-2 border border-gray-200 text-center">{a.leafN ?? '---'}</td>
-                            <td className="p-2 border border-gray-200 text-center">{a.leafP ?? '---'}</td>
-                            <td className="p-2 border border-gray-200 text-center text-emerald-800">{a.leafRefK ?? '---'}</td>
-                            <td className="p-2 border border-gray-200 text-center font-mono">
-                              {a.leafFe ?? '-'} / {a.leafZn ?? '-'} / {a.leafB ?? '-'}
-                            </td>
-                          </tr>
-                          {a.leafInterpretation && (
-                            <tr className="bg-purple-50/40">
-                              <td colSpan={8} className="p-2 border border-gray-200 text-gray-700 leading-relaxed">
-                                <span className="font-black text-purple-900">تفسیر آزمایشگاه: </span>
-                                {a.leafInterpretation}
+                      {landAnalyses.map(a => {
+                        const { water, soil, leaf, types } = getMergedAnalysisMaps(a);
+                        const typeLabel = types
+                          .map(t => (t === 'water' ? 'آب' : t === 'soil' ? 'خاک' : 'برگ'))
+                          .join('، ');
+                        const extraWater = buildExtraParamsText(water, new Set(['waterEc', 'waterPh', 'waterSar']));
+                        const extraSoil = buildExtraParamsText(
+                          soil,
+                          new Set(['soilEc', 'soilPh', 'soilTexture', 'soilTnv', 'soilOc', 'soilSar'])
+                        );
+                        const extraLeaf = buildExtraParamsText(
+                          leaf,
+                          new Set(['leafN', 'leafP', 'leafRefK', 'leafFe', 'leafZn', 'leafB'])
+                        );
+
+                        return (
+                          <React.Fragment key={a.id}>
+                            <tr className="bg-white font-bold text-gray-800">
+                              <td className="p-2 border border-gray-200 whitespace-nowrap">
+                                <div className="font-mono">{a.analysisDate}</div>
+                                <div className="text-[10px] text-emerald-700">{typeLabel || 'خاک و برگ'}</div>
+                              </td>
+                              <td className="p-2 border border-gray-200 text-center font-mono" dir="ltr">
+                                {Object.keys(water).length > 0
+                                  ? `${water.waterEc ?? '-'} / ${water.waterPh ?? '-'} / ${water.waterSar ?? '-'}`
+                                  : '---'}
+                              </td>
+                              <td className="p-2 border border-gray-200 text-center font-mono">{soil.soilEc ?? '---'}</td>
+                              <td className="p-2 border border-gray-200 text-center font-mono">{soil.soilPh ?? '---'}</td>
+                              <td className="p-2 border border-gray-200 text-center">
+                                {soil.soilTexture || '---'} {soil.soilTnv !== undefined ? `(${soil.soilTnv}%)` : ''}
+                              </td>
+                              <td className="p-2 border border-gray-200 text-center font-mono">{leaf.leafN ?? '---'}</td>
+                              <td className="p-2 border border-gray-200 text-center font-mono">{leaf.leafP ?? '---'}</td>
+                              <td className="p-2 border border-gray-200 text-center font-mono text-emerald-800">{leaf.leafRefK ?? '---'}</td>
+                              <td className="p-2 border border-gray-200 text-center font-mono">
+                                {leaf.leafFe ?? '-'} / {leaf.leafZn ?? '-'} / {leaf.leafB ?? '-'}
                               </td>
                             </tr>
-                          )}
-                        </React.Fragment>
-                      ))}
+                            {(extraWater || extraSoil || extraLeaf) && (
+                              <tr className="bg-gray-50/80">
+                                <td colSpan={9} className="p-2 border border-gray-200 text-[10px] text-gray-700 leading-relaxed space-y-0.5">
+                                  {extraWater && <div><span className="font-black text-sky-900">تکمیلی آب: </span>{extraWater}</div>}
+                                  {extraSoil && <div><span className="font-black text-amber-900">تکمیلی خاک: </span>{extraSoil}</div>}
+                                  {extraLeaf && <div><span className="font-black text-emerald-900">تکمیلی برگ: </span>{extraLeaf}</div>}
+                                </td>
+                              </tr>
+                            )}
+                            {a.leafInterpretation && (
+                              <tr className="bg-purple-50/40">
+                                <td colSpan={9} className="p-2 border border-gray-200 text-gray-700 leading-relaxed">
+                                  <span className="font-black text-purple-900">تفسیر آزمایشگاه: </span>
+                                  {a.leafInterpretation}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

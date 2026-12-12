@@ -51,11 +51,30 @@ export interface LocalDatabaseState {
   lookups: LookupItem[];
 }
 
+const LAB_LOOKUP_CATEGORIES = new Set([
+  'water_analysis_params',
+  'soil_analysis_params',
+  'leaf_analysis_params'
+]);
+
+export function mergeDefaultLabLookups(items?: LookupItem[] | null): LookupItem[] {
+  const existing = Array.isArray(items) && items.length > 0 ? [...items] : [...defaultLookupItems];
+  const existingCategories = new Set(existing.map(item => item.category));
+  const missing = defaultLookupItems.filter(
+    item => LAB_LOOKUP_CATEGORIES.has(item.category) && !existingCategories.has(item.category)
+  );
+  return missing.length > 0 ? [...existing, ...missing] : existing;
+}
+
 export function getLocalCachedData(): LocalDatabaseState | null {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_PREFIX + 'full_db');
     if (raw) {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return {
+        ...parsed,
+        lookups: mergeDefaultLabLookups(parsed.lookups)
+      };
     }
   } catch (e) {
     console.warn('Error reading offline storage:', e);
@@ -207,7 +226,7 @@ export async function performFullSync(
         labAnalyses: serverData.labAnalyses || serverData.lab_analyses || [],
         tasks: serverData.tasks || [],
         messages: serverData.messages || [],
-        lookups: serverData.lookups || defaultLookupItems
+        lookups: mergeDefaultLabLookups(serverData.lookups)
       };
 
       // Save to local cache for instant offline boot next time

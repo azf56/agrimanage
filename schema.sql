@@ -272,7 +272,15 @@ CREATE TABLE IF NOT EXISTS `visit_photos` (
 CREATE TABLE IF NOT EXISTS `lab_analyses` (
   `id` VARCHAR(36) NOT NULL,
   `land_id` VARCHAR(36) NOT NULL,
+  `water_source_id` VARCHAR(36) NULL DEFAULT NULL,
   `analysis_date` DATE NOT NULL,
+  `sample_depth` VARCHAR(80) NULL DEFAULT NULL,
+  `lab_name` VARCHAR(150) NULL DEFAULT NULL,
+  `test_types` JSON NULL DEFAULT NULL,
+  `selected_params` JSON NULL DEFAULT NULL,
+  `water_values` JSON NULL DEFAULT NULL,
+  `soil_values` JSON NULL DEFAULT NULL,
+  `leaf_values` JSON NULL DEFAULT NULL,
   -- آنالیز خاک
   `soil_ec` DECIMAL(8,2) NULL DEFAULT NULL,
   `soil_ph` DECIMAL(4,2) NULL DEFAULT NULL,

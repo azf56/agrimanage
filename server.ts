@@ -262,7 +262,34 @@ const seedLabAnalyses = [
   {
     id: '1',
     landId: '1',
+    waterSourceId: '1',
     analysisDate: '۱۴۰۴/۰۱/۲۰',
+    sampleDepth: '۰ تا ۳۰ سانتی‌متر',
+    labName: 'آزمایشگاه مرجع خاک و آب رفسنجان',
+    testTypes: ['soil', 'leaf'],
+    selectedParams: [
+      'soilEc', 'soilPh', 'soilTexture', 'soilTnv', 'soilOc', 'soilSar', 'soilP', 'soilK', 'soilZn',
+      'leafN', 'leafP', 'leafRefK', 'leafFe', 'leafZn', 'leafB'
+    ],
+    soilValues: {
+      soilEc: '3.2',
+      soilPh: '7.6',
+      soilTexture: 'شنی لومی (Sandy Loam)',
+      soilTnv: '18.5',
+      soilOc: '0.85',
+      soilSar: '3.1',
+      soilP: '14',
+      soilK: '215',
+      soilZn: '1.1'
+    },
+    leafValues: {
+      leafN: '2.3',
+      leafP: '0.16',
+      leafRefK: '1.45',
+      leafFe: '92',
+      leafZn: '18',
+      leafB: '48'
+    },
     soilEc: 3.2,
     soilPh: 7.6,
     soilTexture: 'شنی لومی (Sandy Loam)',
@@ -493,7 +520,15 @@ const NUMERIC_COLUMNS = new Set([
   'timestamp'
 ]);
 
-const JSON_COLUMNS = new Set(['prior_history', 'attachment']);
+const JSON_COLUMNS = new Set([
+  'prior_history',
+  'attachment',
+  'test_types',
+  'selected_params',
+  'water_values',
+  'soil_values',
+  'leaf_values'
+]);
 
 let activeDbEngine: ActiveDbEngine = 'json';
 let pgPool: PgPool | null = null;
@@ -578,83 +613,107 @@ function isDecimalColumnType(dataType: string): boolean {
   return ['decimal', 'numeric', 'float', 'double', 'real', 'double precision'].includes(dataType);
 }
 
-// بررسی و ساخت خودکار ساختار جداول در PostgreSQL
+// بررسی و ساخت خودکار ساختار جداول در PostgreSQL (با قفل مشاوره‌ای برای جلوگیری از تداخل همزمان ورکرها)
 async function loadAndEnsurePostgresSchema(pool: PgPool): Promise<void> {
-  // ایجاد خودکار تمام جداول پایه در صورت نبود (Idempotent)
-  await pool.query(POSTGRES_BOOTSTRAP_SQL);
+  const client = await pool.connect();
+  const LOCK_ID = 78451239;
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
 
-  const fetchColumns = async () => {
-    dbSchemaCache.clear();
-    const { rows } = await pool.query(
-      `SELECT table_name, column_name, data_type, is_nullable, column_default
-       FROM information_schema.columns
-       WHERE table_schema = 'public'`
-    );
-    for (const row of rows) {
-      const tableName = String(row.table_name);
-      if (!dbSchemaCache.has(tableName)) {
-        dbSchemaCache.set(tableName, new Map());
-      }
-      dbSchemaCache.get(tableName)!.set(String(row.column_name), {
-        dataType: String(row.data_type).toLowerCase(),
-        isNullable: String(row.is_nullable).toUpperCase() === 'YES',
-        columnDefault: row.column_default !== null && row.column_default !== undefined ? String(row.column_default) : null
-      });
-    }
-  };
+    // ایجاد خودکار تمام جداول پایه در صورت نبود (Idempotent)
+    await client.query(POSTGRES_BOOTSTRAP_SQL);
 
-  await fetchColumns();
+    const fetchColumns = async () => {
+      dbSchemaCache.clear();
+      const { rows } = await client.query(
+        `SELECT table_name, column_name, data_type, is_nullable, column_default
+         FROM information_schema.columns
+         WHERE table_schema = 'public'`
+      );
+      for (const row of rows) {
+        const tableName = String(row.table_name);
+        if (!dbSchemaCache.has(tableName)) {
+          dbSchemaCache.set(tableName, new Map());
+        }
+        dbSchemaCache.get(tableName)!.set(String(row.column_name), {
+          dataType: String(row.data_type).toLowerCase(),
+          isNullable: String(row.is_nullable).toUpperCase() === 'YES',
+          columnDefault: row.column_default !== null && row.column_default !== undefined ? String(row.column_default) : null
+        });
+      }
+    };
 
-  // اطمینان از وجود ستون‌های کلیدی در صورت ایمپورت اسکیمای قدیمی‌تر
-  let schemaAltered = false;
-  for (const table of CORE_TABLES) {
-    const cols = dbSchemaCache.get(table);
-    if (!cols) continue;
-
-    if (!cols.has('is_deleted')) {
-      try {
-        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "is_deleted" BOOLEAN NOT NULL DEFAULT FALSE`);
-        schemaAltered = true;
-      } catch (err: any) {
-        console.warn(`[PostgreSQL] عدم امکان افزودن ستون is_deleted به جدول ${table}:`, err?.message);
-      }
-    }
-    if (!cols.has('version')) {
-      try {
-        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1`);
-        schemaAltered = true;
-      } catch (err: any) {
-        console.warn(`[PostgreSQL] عدم امکان افزودن ستون version به جدول ${table}:`, err?.message);
-      }
-    }
-    if (!cols.has('updated_at')) {
-      try {
-        await pool.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
-        schemaAltered = true;
-      } catch (err: any) {
-        console.warn(`[PostgreSQL] عدم امکان افزودن ستون updated_at به جدول ${table}:`, err?.message);
-      }
-    }
-    if (table === 'lands' && !cols.has('prior_history')) {
-      try {
-        await pool.query(`ALTER TABLE "lands" ADD COLUMN IF NOT EXISTS "prior_history" JSONB DEFAULT NULL`);
-        schemaAltered = true;
-      } catch (err: any) {
-        console.warn('[PostgreSQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
-      }
-    }
-    if (table === 'lab_analyses' && !cols.has('attachment')) {
-      try {
-        await pool.query(`ALTER TABLE "lab_analyses" ADD COLUMN IF NOT EXISTS "attachment" JSONB DEFAULT NULL`);
-        schemaAltered = true;
-      } catch (err: any) {
-        console.warn('[PostgreSQL] عدم امکان افزودن ستون attachment به جدول lab_analyses:', err?.message);
-      }
-    }
-  }
-
-  if (schemaAltered) {
     await fetchColumns();
+
+    // اطمینان از وجود ستون‌های کلیدی در صورت ایمپورت اسکیمای قدیمی‌تر
+    let schemaAltered = false;
+    for (const table of CORE_TABLES) {
+      const cols = dbSchemaCache.get(table);
+      if (!cols) continue;
+
+      if (!cols.has('is_deleted')) {
+        try {
+          await client.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "is_deleted" BOOLEAN NOT NULL DEFAULT FALSE`);
+          schemaAltered = true;
+        } catch (err: any) {
+          console.warn(`[PostgreSQL] عدم امکان افزودن ستون is_deleted به جدول ${table}:`, err?.message);
+        }
+      }
+      if (!cols.has('version')) {
+        try {
+          await client.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1`);
+          schemaAltered = true;
+        } catch (err: any) {
+          console.warn(`[PostgreSQL] عدم امکان افزودن ستون version به جدول ${table}:`, err?.message);
+        }
+      }
+      if (!cols.has('updated_at')) {
+        try {
+          await client.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+          schemaAltered = true;
+        } catch (err: any) {
+          console.warn(`[PostgreSQL] عدم امکان افزودن ستون updated_at به جدول ${table}:`, err?.message);
+        }
+      }
+      if (table === 'lands' && !cols.has('prior_history')) {
+        try {
+          await client.query(`ALTER TABLE "lands" ADD COLUMN IF NOT EXISTS "prior_history" JSONB DEFAULT NULL`);
+          schemaAltered = true;
+        } catch (err: any) {
+          console.warn('[PostgreSQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
+        }
+      }
+      if (table === 'lab_analyses') {
+        const extraPgCols: Array<[string, string]> = [
+          ['water_source_id', 'VARCHAR(36) DEFAULT NULL'],
+          ['sample_depth', 'VARCHAR(80) DEFAULT NULL'],
+          ['lab_name', 'VARCHAR(150) DEFAULT NULL'],
+          ['test_types', 'JSONB DEFAULT NULL'],
+          ['selected_params', 'JSONB DEFAULT NULL'],
+          ['water_values', 'JSONB DEFAULT NULL'],
+          ['soil_values', 'JSONB DEFAULT NULL'],
+          ['leaf_values', 'JSONB DEFAULT NULL'],
+          ['attachment', 'JSONB DEFAULT NULL']
+        ];
+        for (const [colName, colDef] of extraPgCols) {
+          if (!cols.has(colName)) {
+            try {
+              await client.query(`ALTER TABLE "lab_analyses" ADD COLUMN IF NOT EXISTS "${colName}" ${colDef}`);
+              schemaAltered = true;
+            } catch (err: any) {
+              console.warn(`[PostgreSQL] عدم امکان افزودن ستون ${colName} به جدول lab_analyses:`, err?.message);
+            }
+          }
+        }
+      }
+    }
+
+    if (schemaAltered) {
+      await fetchColumns();
+    }
+  } finally {
+    await client.query('SELECT pg_advisory_unlock($1)', [LOCK_ID]).catch(() => {});
+    client.release();
   }
 }
 
@@ -795,6 +854,29 @@ async function loadAndEnsureMySQLSchema(pool: MySqlPool): Promise<void> {
         schemaAltered = true;
       } catch (err: any) {
         console.warn('[MySQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
+      }
+    }
+    if (table === 'lab_analyses') {
+      const extraMysqlCols: Array<[string, string]> = [
+        ['water_source_id', 'VARCHAR(36) DEFAULT NULL'],
+        ['sample_depth', 'VARCHAR(80) DEFAULT NULL'],
+        ['lab_name', 'VARCHAR(150) DEFAULT NULL'],
+        ['test_types', 'TEXT DEFAULT NULL'],
+        ['selected_params', 'TEXT DEFAULT NULL'],
+        ['water_values', 'TEXT DEFAULT NULL'],
+        ['soil_values', 'TEXT DEFAULT NULL'],
+        ['leaf_values', 'TEXT DEFAULT NULL'],
+        ['attachment', 'LONGTEXT DEFAULT NULL']
+      ];
+      for (const [colName, colDef] of extraMysqlCols) {
+        if (!cols.has(colName)) {
+          try {
+            await pool.query(`ALTER TABLE \`lab_analyses\` ADD COLUMN \`${colName}\` ${colDef}`);
+            schemaAltered = true;
+          } catch (err: any) {
+            console.warn(`[MySQL] عدم امکان افزودن ستون ${colName} به جدول lab_analyses:`, err?.message);
+          }
+        }
       }
     }
   }
@@ -1589,6 +1671,98 @@ async function ensureUsersForAllOwners(): Promise<void> {
   }
 }
 
+const LAB_LOOKUP_CATEGORIES = new Set([
+  'water_analysis_params',
+  'soil_analysis_params',
+  'leaf_analysis_params'
+]);
+
+async function ensureDefaultLabLookups(): Promise<void> {
+  const labDefaults = defaultLookupItems.filter(item => LAB_LOOKUP_CATEGORIES.has(item.category));
+  if (labDefaults.length === 0) return;
+
+  try {
+    if (canUseSqlForTable('lookups')) {
+      const cols = dbSchemaCache.get('lookups')!;
+      const orderCol = cols.has('display_order') ? 'display_order' : cols.has('sort_order') ? 'sort_order' : 'display_order';
+      const existingIds = new Set<string>();
+
+      if (activeDbEngine === 'postgresql' && pgPool) {
+        const { rows } = await pgPool.query('SELECT "id" FROM "lookups"');
+        for (const r of rows) existingIds.add(String(r.id));
+
+        const missing = labDefaults.filter(item => !existingIds.has(item.id));
+        for (const item of missing) {
+          await pgPool.query(
+            `INSERT INTO "lookups" ("id", "category", "title", "code", "scientific_name", "description", "recommended_stage", "tag", "is_active", "${orderCol}")
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT ("id") DO NOTHING`,
+            [
+              item.id,
+              item.category,
+              item.title,
+              item.code || null,
+              item.scientificName || null,
+              item.description || null,
+              item.recommendedStage || null,
+              item.tag || null,
+              item.isActive !== false,
+              item.order || 0
+            ]
+          );
+        }
+        return;
+      }
+
+      if (activeDbEngine === 'mysql' && mysqlPool) {
+        const [rows] = await mysqlPool.query<RowDataPacket[]>('SELECT `id` FROM `lookups`');
+        for (const r of rows) existingIds.add(String(r.id));
+
+        const missing = labDefaults.filter(item => !existingIds.has(item.id));
+        for (const item of missing) {
+          await mysqlPool.query(
+            `INSERT IGNORE INTO \`lookups\` (\`id\`, \`category\`, \`title\`, \`code\`, \`scientific_name\`, \`description\`, \`recommended_stage\`, \`tag\`, \`is_active\`, \`${orderCol}\`)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              item.id,
+              item.category,
+              item.title,
+              item.code || null,
+              item.scientificName || null,
+              item.description || null,
+              item.recommendedStage || null,
+              item.tag || null,
+              item.isActive !== false ? 1 : 0,
+              item.order || 0
+            ]
+          );
+        }
+        return;
+      }
+    }
+
+    // JSON Fallback
+    const currentLookups = Array.isArray(localStore.lookups) ? [...localStore.lookups] : [];
+    const existingIds = new Set(currentLookups.map((l: any) => String(l.id)));
+    const missing = labDefaults.filter(item => !existingIds.has(item.id));
+    if (missing.length > 0) {
+      localStore.lookups = [...currentLookups, ...missing];
+      saveLocalStore();
+    }
+  } catch (err: any) {
+    console.warn('[Lab Lookups Seed] خطا در ثبت پارامترهای آزمایشگاهی پیش‌فرض:', err?.message);
+  }
+}
+
+function mergeMissingLabCategories(rows: any[]): any[] {
+  if (!Array.isArray(rows) || rows.length === 0) return defaultData.lookups;
+  const presentCategories = new Set(rows.map((r: any) => String(r?.category || '')));
+  const extraDefaults = defaultData.lookups.filter(
+    item => LAB_LOOKUP_CATEGORIES.has(item.category) && !presentCategories.has(item.category)
+  );
+  return extraDefaults.length > 0 ? [...rows, ...extraDefaults] : rows;
+}
+
 // حذف نرم رکورد (Soft Delete: تنظیم is_deleted = true/1 و بروزرسانی updated_at و version)
 async function softDeleteTableRecord(table: keyof AppDataStore, recordId: string): Promise<boolean> {
   const id = String(recordId);
@@ -2287,7 +2461,7 @@ app.get('/api/data', async (req, res) => {
     const safeUsers = (resolvedUsers.length > 0 ? resolvedUsers : defaultData.users).map((u: any) =>
       stripSensitiveUserFields('users', u)
     );
-    const safeLookups = lookups.length > 0 ? lookups : defaultData.lookups;
+    const safeLookups = mergeMissingLabCategories(lookups);
     const safeOpTypes = opTypes.length > 0 ? opTypes : defaultData.op_types;
 
     res.json({
@@ -2433,7 +2607,7 @@ app.get('/api/sync/pull', async (req, res) => {
       visits,
       tasks,
       labAnalyses,
-      lookups: lookups.length > 0 ? lookups : defaultData.lookups,
+      lookups: mergeMissingLabCategories(lookups),
       messages
     }
   });
@@ -2747,10 +2921,262 @@ app.put('/api/tasks/:id', async (req, res) => {
   res.json({ success: true, version: meta.version, updatedAt: meta.updatedAt });
 });
 
-// Lookups / Base Tables
+// Helper: نرمال‌سازی و همگام‌سازی دوطرفه فیلدهای آزمایشگاهی (آب، خاک، برگ) با ستون‌های کلاسیک
+function parseNullableNumericValue(val: unknown): number | null {
+  if (val === undefined || val === null) return null;
+  const normalized = toEnglishDigits(String(val)).trim();
+  if (!normalized) return null;
+  const num = Number(normalized);
+  return Number.isFinite(num) ? num : null;
+}
+
+function cleanValueMap(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v === undefined || v === null) continue;
+    const str = toEnglishDigits(String(v)).trim();
+    if (str) out[k] = str;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeLabAnalysisPayload(raw: Record<string, any>): Record<string, any> {
+  const waterValues = cleanValueMap(raw.waterValues) || {};
+  const soilValues = cleanValueMap(raw.soilValues) || {};
+  const leafValues = cleanValueMap(raw.leafValues) || {};
+
+  // همگام‌سازی فیلدهای قدیمی خاک و برگ به آبجکت‌های جدید
+  const soilLegacyKeys = ['soilEc', 'soilPh', 'soilTexture', 'soilTnv', 'soilOc', 'soilSar'] as const;
+  for (const k of soilLegacyKeys) {
+    if (!soilValues[k] && raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== '') {
+      soilValues[k] = k === 'soilTexture' ? String(raw[k]).trim() : toEnglishDigits(String(raw[k])).trim();
+    }
+  }
+  const leafLegacyKeys = ['leafN', 'leafP', 'leafRefK', 'leafFe', 'leafZn', 'leafB'] as const;
+  for (const k of leafLegacyKeys) {
+    if (!leafValues[k] && raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== '') {
+      leafValues[k] = toEnglishDigits(String(raw[k])).trim();
+    }
+  }
+
+  const validTypes = new Set(['water', 'soil', 'leaf']);
+  let testTypes: string[] = Array.isArray(raw.testTypes)
+    ? Array.from(new Set(raw.testTypes.map((t: any) => String(t)).filter((t: string) => validTypes.has(t))))
+    : [];
+
+  if (testTypes.length === 0) {
+    if (Object.keys(waterValues).length > 0) testTypes.push('water');
+    if (Object.keys(soilValues).length > 0) testTypes.push('soil');
+    if (Object.keys(leafValues).length > 0) testTypes.push('leaf');
+  }
+
+  const selectedParams: string[] = Array.isArray(raw.selectedParams)
+    ? Array.from(new Set(raw.selectedParams.map((p: any) => String(p).trim()).filter(Boolean)))
+    : Array.from(new Set([...Object.keys(waterValues), ...Object.keys(soilValues), ...Object.keys(leafValues)]));
+
+  return {
+    id: raw.id ? String(raw.id).trim() : undefined,
+    landId: String(raw.landId || '').trim(),
+    waterSourceId: raw.waterSourceId ? String(raw.waterSourceId).trim() : null,
+    analysisDate: String(raw.analysisDate || '').trim(),
+    sampleDepth: raw.sampleDepth ? String(raw.sampleDepth).trim() : null,
+    labName: raw.labName ? String(raw.labName).trim() : null,
+    testTypes,
+    selectedParams,
+    waterValues: Object.keys(waterValues).length > 0 ? waterValues : null,
+    soilValues: Object.keys(soilValues).length > 0 ? soilValues : null,
+    leafValues: Object.keys(leafValues).length > 0 ? leafValues : null,
+    soilEc: parseNullableNumericValue(soilValues.soilEc ?? raw.soilEc),
+    soilPh: parseNullableNumericValue(soilValues.soilPh ?? raw.soilPh),
+    soilTexture: soilValues.soilTexture ? String(soilValues.soilTexture) : raw.soilTexture ? String(raw.soilTexture) : null,
+    soilTnv: parseNullableNumericValue(soilValues.soilTnv ?? raw.soilTnv),
+    soilOc: parseNullableNumericValue(soilValues.soilOc ?? raw.soilOc),
+    soilSar: parseNullableNumericValue(soilValues.soilSar ?? raw.soilSar),
+    leafN: parseNullableNumericValue(leafValues.leafN ?? raw.leafN),
+    leafP: parseNullableNumericValue(leafValues.leafP ?? raw.leafP),
+    leafRefK: parseNullableNumericValue(leafValues.leafRefK ?? raw.leafRefK),
+    leafFe: parseNullableNumericValue(leafValues.leafFe ?? raw.leafFe),
+    leafZn: parseNullableNumericValue(leafValues.leafZn ?? raw.leafZn),
+    leafB: parseNullableNumericValue(leafValues.leafB ?? raw.leafB),
+    leafInterpretation: raw.leafInterpretation ? String(raw.leafInterpretation).trim() : null,
+    attachment: raw.attachment && typeof raw.attachment === 'object' ? raw.attachment : null
+  };
+}
+
+// Lab Analyses CRUD
+app.get('/api/lab-analyses', requireAuth, async (req, res) => {
+  try {
+    const session = (req as any).sessionUser as SessionClaims;
+    const rows = await getTableRows('lab_analyses');
+    if (session.role === 'farmer') {
+      const lands = await getTableRows('lands');
+      const ownerId = session.ownerId ? String(session.ownerId) : '';
+      const allowedLandIds = new Set(
+        lands
+          .filter((l: any) => String(l.ownerId || l.farmerId || '') === ownerId)
+          .map((l: any) => String(l.id))
+      );
+      return res.json(rows.filter((a: any) => allowedLandIds.has(String(a.landId))));
+    }
+    res.json(rows);
+  } catch (err: any) {
+    console.error('[GET /api/lab-analyses Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در دریافت اطلاعات آزمایشگاه.' });
+  }
+});
+
+app.post('/api/lab-analyses', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const payload = normalizeLabAnalysisPayload(req.body || {});
+    if (!payload.landId || !payload.analysisDate) {
+      return res.status(400).json({ error: 'انتخاب قطعه باغ و تاریخ آزمایش الزامی است.' });
+    }
+    const newId = payload.id || `lab_${crypto.randomBytes(5).toString('hex')}`;
+    const recordToSave = { ...payload, id: newId };
+    const meta = await upsertTableRecord('lab_analyses', 'insert', newId, recordToSave);
+    const freshRows = await getTableRows('lab_analyses');
+    const saved = freshRows.find((r: any) => String(r.id) === newId) || {
+      ...recordToSave,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+    res.status(201).json({ success: true, analysis: saved });
+  } catch (err: any) {
+    console.error('[POST /api/lab-analyses Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در ثبت برگه آنالیز در پایگاه‌داده.' });
+  }
+});
+
+app.put('/api/lab-analyses/:id', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const payload = normalizeLabAnalysisPayload({ ...(req.body || {}), id });
+    if (!payload.landId || !payload.analysisDate) {
+      return res.status(400).json({ error: 'انتخاب قطعه باغ و تاریخ آزمایش الزامی است.' });
+    }
+    const meta = await upsertTableRecord('lab_analyses', 'update', id, payload);
+    const freshRows = await getTableRows('lab_analyses');
+    const saved = freshRows.find((r: any) => String(r.id) === String(id)) || {
+      ...payload,
+      id,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+    res.json({ success: true, analysis: saved });
+  } catch (err: any) {
+    console.error('[PUT /api/lab-analyses/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در ویرایش برگه آنالیز در پایگاه‌داده.' });
+  }
+});
+
+app.delete('/api/lab-analyses/:id', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    await softDeleteTableRecord('lab_analyses', id);
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error('[DELETE /api/lab-analyses/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در حذف برگه آنالیز از پایگاه‌داده.' });
+  }
+});
+
+// Lookups / Base Tables CRUD
 app.get('/api/lookups', async (req, res) => {
   const rows = await getTableRows('lookups');
-  res.json(rows.length > 0 ? rows : defaultLookupItems);
+  res.json(mergeMissingLabCategories(rows));
+});
+
+app.post('/api/lookups', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const raw = req.body || {};
+    const title = String(raw.title || '').trim();
+    const category = String(raw.category || '').trim();
+    if (!title || !category) {
+      return res.status(400).json({ error: 'عنوان و دسته‌بندی جدول پایه الزامی است.' });
+    }
+    const newId = String(raw.id || '').trim() || `lookup_${crypto.randomBytes(5).toString('hex')}`;
+    const lookupPayload = {
+      id: newId,
+      category,
+      title,
+      code: raw.code ? String(raw.code).trim() : null,
+      scientificName: raw.scientificName ? String(raw.scientificName).trim() : null,
+      tag: raw.tag ? String(raw.tag).trim() : null,
+      recommendedStage: raw.recommendedStage ? String(raw.recommendedStage).trim() : null,
+      description: raw.description ? String(raw.description).trim() : null,
+      isActive: raw.isActive !== false,
+      order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 0
+    };
+    const meta = await upsertTableRecord('lookups', 'insert', newId, lookupPayload);
+    const freshRows = await getTableRows('lookups');
+    const saved = freshRows.find((r: any) => String(r.id) === newId) || {
+      ...lookupPayload,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+    res.status(201).json({ success: true, lookup: saved });
+  } catch (err: any) {
+    console.error('[POST /api/lookups Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در ثبت آیتم جدید در جدول پایه.' });
+  }
+});
+
+app.put('/api/lookups/:id', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const raw = req.body || {};
+    const title = String(raw.title || '').trim();
+    const category = String(raw.category || '').trim();
+    if (!title || !category) {
+      return res.status(400).json({ error: 'عنوان و دسته‌بندی جدول پایه الزامی است.' });
+    }
+    const lookupPayload = {
+      id,
+      category,
+      title,
+      code: raw.code ? String(raw.code).trim() : null,
+      scientificName: raw.scientificName ? String(raw.scientificName).trim() : null,
+      tag: raw.tag ? String(raw.tag).trim() : null,
+      recommendedStage: raw.recommendedStage ? String(raw.recommendedStage).trim() : null,
+      description: raw.description ? String(raw.description).trim() : null,
+      isActive: raw.isActive !== false,
+      order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 0
+    };
+    const meta = await upsertTableRecord('lookups', 'update', id, lookupPayload);
+    const freshRows = await getTableRows('lookups');
+    const saved = freshRows.find((r: any) => String(r.id) === String(id)) || {
+      ...lookupPayload,
+      version: meta.version,
+      updatedAt: meta.updatedAt
+    };
+    res.json({ success: true, lookup: saved });
+  } catch (err: any) {
+    console.error('[PUT /api/lookups/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در بروزرسانی آیتم جدول پایه.' });
+  }
+});
+
+app.delete('/api/lookups/:id', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    await softDeleteTableRecord('lookups', id);
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error('[DELETE /api/lookups/:id Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در حذف آیتم از جدول پایه.' });
+  }
+});
+
+app.post('/api/lookups/reset', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
+  try {
+    await replaceTableSnapshot('lookups', defaultLookupItems);
+    const freshRows = await getTableRows('lookups');
+    res.json({ success: true, lookups: mergeMissingLabCategories(freshRows) });
+  } catch (err: any) {
+    console.error('[POST /api/lookups/reset Error]:', err?.message || err);
+    res.status(500).json({ error: 'خطا در بازنشانی جداول پایه به حالت پیش‌فرض.' });
+  }
 });
 
 // cPanel PostgreSQL / MySQL Schema Download & View Endpoint
@@ -3167,8 +3593,8 @@ app.post('/api/ai/visit-recommendation', async (req, res) => {
   }
 });
 
-// ۲. استخراج خودکار فیلدهای آزمایش خاک و برگ از تصویر یا PDF برگه آزمایشگاه
-app.post('/api/ai/extract-lab-sheet', async (req, res) => {
+// ۲. استخراج خودکار فیلدهای آزمایش آب، خاک و برگ از تصویر یا PDF برگه آزمایشگاه
+app.post('/api/ai/extract-lab-sheet', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
   try {
     const { fileData, mimeType, fileName, soilTextureOptions, landInfo } = req.body || {};
     if (!fileData || typeof fileData !== 'string') {
@@ -3191,8 +3617,8 @@ app.post('/api/ai/extract-lab-sheet', async (req, res) => {
   }
 });
 
-// ۳. تولید تفسیر و توصیه کودی از روی مقادیر آزمایش خاک و برگ
-app.post('/api/ai/interpret-lab', async (req, res) => {
+// ۳. تولید تفسیر و توصیه کودی از روی مقادیر آزمایش آب، خاک و برگ
+app.post('/api/ai/interpret-lab', requireRoles(['admin', 'operator', 'expert', 'lab']), async (req, res) => {
   try {
     const { values, landInfo } = req.body || {};
     if (!values || typeof values !== 'object') {
@@ -3214,6 +3640,8 @@ async function startServer() {
   await initDatabase();
   // همگام‌سازی خودکار باغداران موجود با جدول کاربران در دیتابیس
   await ensureUsersForAllOwners();
+  // درج خودکار پارامترهای استاندارد آزمایش آب، خاک و برگ پسته در جدول lookups
+  await ensureDefaultLabLookups();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

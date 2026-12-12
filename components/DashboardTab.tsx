@@ -12,7 +12,8 @@ import {
   ArrowUpRight, 
   Plus,
   Bug,
-  Compass
+  CheckSquare,
+  FileText
 } from 'lucide-react';
 import { JalaliWeatherCalendar } from './JalaliWeatherCalendar';
 import { toPersianNumbers } from '../jalaliDate';
@@ -38,13 +39,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   user,
   onNavigate
 }) => {
+  const isFarmer = user?.role === 'farmer';
   const totalHectares = lands.reduce((acc, l) => acc + (Number(l.areaHectares) || Number(l.area) || 0), 0);
   const openTasks = tasks.filter(t => !t.farmerDone);
   const pendingTasks = tasks.filter(t => t.farmerDone && !t.isConfirmed);
   const confirmedTasks = tasks.filter(t => t.isConfirmed);
 
   const approvedVisits = visits.filter(v => v.isApproved);
-  const pendingVisits = visits.filter(v => !v.isApproved);
   const criticalVisits = visits.filter(v => v.psyllidSeverity === 'خیلی شدید' || v.psyllidSeverity === 'شدید');
 
   return (
@@ -73,29 +74,50 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
         {/* Action Controls */}
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-          <button 
-            onClick={() => onNavigate('visits')}
-            className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            <span>ثبت بازدید میدانی</span>
-          </button>
-          
-          <button 
-            onClick={() => onNavigate('tasks')}
-            className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5"
-          >
-            <ClipboardCheck className="w-4 h-4 text-emerald-700" />
-            <span>برنامه مراقبت (IPM)</span>
-          </button>
+          {isFarmer ? (
+            <>
+              <button 
+                onClick={() => onNavigate('tasks')}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-xs"
+              >
+                <CheckSquare className="w-4 h-4" />
+                <span>دستورالعمل‌های من ({toPersianNumbers(openTasks.length)} در انتظار)</span>
+              </button>
+              <button 
+                onClick={() => onNavigate('dossier')}
+                className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5"
+              >
+                <FileText className="w-4 h-4 text-emerald-700" />
+                <span>پرونده باغی</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button 
+                onClick={() => onNavigate('visits')}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>ثبت بازدید میدانی</span>
+              </button>
+              
+              <button 
+                onClick={() => onNavigate('tasks')}
+                className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5"
+              >
+                <ClipboardCheck className="w-4 h-4 text-emerald-700" />
+                <span>برنامه مراقبت (IPM)</span>
+              </button>
 
-          <button 
-            onClick={() => onNavigate('owners')}
-            className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5"
-          >
-            <Users className="w-4 h-4 text-gray-500" />
-            <span>باغداران</span>
-          </button>
+              <button 
+                onClick={() => onNavigate('owners')}
+                className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5"
+              >
+                <Users className="w-4 h-4 text-gray-500" />
+                <span>باغداران</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -161,33 +183,64 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
 
-        {/* Colorful Square Card 2: Owners & Growers */}
-        <div 
-          onClick={() => onNavigate('owners')}
-          className="aspect-square bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
-        >
-          <div className="flex justify-between items-start gap-2">
-            <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
-              <Users className="w-5 h-5" />
+        {/* Colorful Square Card 2: Unexecuted Tasks (for Farmer) or Owners & Growers (for Staff/Admin) */}
+        {isFarmer ? (
+          <div 
+            onClick={() => onNavigate('tasks')}
+            className="aspect-square bg-gradient-to-br from-rose-600 to-orange-600 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
+          >
+            <div className="flex justify-between items-start gap-2">
+              <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
+                <CheckSquare className="w-5 h-5" />
+              </div>
+              <span className="text-[11px] font-bold text-orange-100 whitespace-nowrap">دستورالعمل‌ها</span>
             </div>
-            <span className="text-[11px] font-bold text-blue-100 whitespace-nowrap">باغداران</span>
-          </div>
 
-          <div className="my-1">
-            <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
-              {toPersianNumbers(owners.length)}
-              <span className="text-xs font-bold text-blue-100 mr-1">نفر</span>
+            <div className="my-1">
+              <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
+                {toPersianNumbers(openTasks.length)}
+                <span className="text-xs font-bold text-orange-100 mr-1">مورد</span>
+              </div>
+              <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
+                دستورالعمل‌های اجرا نشده
+              </div>
             </div>
-            <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
-              مالکان و باغداران
-            </div>
-          </div>
 
-          <div className="text-[11px] text-blue-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
-            <span className="truncate">اطلاعات تماس و مالکیت</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
+            <div className="text-[11px] text-orange-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+              <span className="truncate tabular-nums">
+                {toPersianNumbers(confirmedTasks.length)} تایید شده از {toPersianNumbers(tasks.length)}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
+            </div>
           </div>
-        </div>
+        ) : (
+          <div 
+            onClick={() => onNavigate('owners')}
+            className="aspect-square bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between group"
+          >
+            <div className="flex justify-between items-start gap-2">
+              <div className="p-2 bg-white/15 text-white rounded-xl group-hover:scale-105 transition shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <span className="text-[11px] font-bold text-blue-100 whitespace-nowrap">باغداران</span>
+            </div>
+
+            <div className="my-1">
+              <div className="text-2xl sm:text-3xl font-black text-white font-mono tabular-nums leading-none">
+                {toPersianNumbers(owners.length)}
+                <span className="text-xs font-bold text-blue-100 mr-1">نفر</span>
+              </div>
+              <div className="text-xs font-bold text-white/95 mt-1.5 truncate">
+                مالکان و باغداران
+              </div>
+            </div>
+
+            <div className="text-[11px] text-blue-100 font-medium flex items-center justify-between border-t border-white/15 pt-2">
+              <span className="truncate">اطلاعات تماس و مالکیت</span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
+            </div>
+          </div>
+        )}
 
         {/* Colorful Square Card 3: Expert Scouting Visits */}
         <div 
@@ -357,33 +410,65 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </div>
           </div>
 
-          {/* Quick Access to Key Orchard Owners */}
-          <div className="bg-white border border-gray-200/80 rounded-2xl p-5 shadow-xs space-y-3">
-            <div className="flex justify-between items-center pb-2 border-b border-gray-100">
-              <h3 className="font-black text-gray-800 text-xs sm:text-sm flex items-center gap-2">
-                <Users className="w-4 h-4 text-emerald-700" />
-                باغداران ثبت شده
-              </h3>
-              <button 
-                onClick={() => onNavigate('owners')}
-                className="text-[11px] text-emerald-700 font-bold hover:underline"
-              >
-                دفترچه مالکان
-              </button>
-            </div>
+          {/* Role-Aware Secondary Summary Card */}
+          {isFarmer ? (
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+              <div className="flex justify-between items-center pb-2 border-b border-gray-100">
+                <h3 className="font-black text-gray-800 text-xs sm:text-sm flex items-center gap-2">
+                  <CheckSquare className="w-4 h-4 text-emerald-700" />
+                  خلاصه وضعیت دستورالعمل‌ها
+                </h3>
+                <button 
+                  onClick={() => onNavigate('tasks')}
+                  className="text-[11px] text-emerald-700 font-bold hover:underline"
+                >
+                  مشاهده همه
+                </button>
+              </div>
 
-            <div className="space-y-2">
-              {owners.slice(0, 3).map(owner => (
-                <div key={owner.id} className="flex justify-between items-center p-2 bg-gray-50 rounded-xl text-xs">
-                  <span className="font-bold text-gray-800">{owner.name}</span>
-                  <span className="text-gray-500 font-mono">{toPersianNumbers(owner.mobile || '---')}</span>
+              <div className="space-y-2">
+                <div className="flex justify-between items-center p-2.5 bg-rose-50/70 rounded-xl text-xs">
+                  <span className="font-bold text-rose-900">اجرا نشده (در انتظار اقدام):</span>
+                  <span className="font-mono font-black text-rose-700">{toPersianNumbers(openTasks.length)} مورد</span>
                 </div>
-              ))}
-              {owners.length === 0 && (
-                <p className="text-xs text-gray-400 text-center py-2">هنوز باغداری ثبت نشده است.</p>
-              )}
+                <div className="flex justify-between items-center p-2.5 bg-amber-50/70 rounded-xl text-xs">
+                  <span className="font-bold text-amber-900">منتظر تایید کارشناس:</span>
+                  <span className="font-mono font-black text-amber-700">{toPersianNumbers(pendingTasks.length)} مورد</span>
+                </div>
+                <div className="flex justify-between items-center p-2.5 bg-emerald-50/70 rounded-xl text-xs">
+                  <span className="font-bold text-emerald-900">تایید نهایی شده:</span>
+                  <span className="font-mono font-black text-emerald-700">{toPersianNumbers(confirmedTasks.length)} مورد</span>
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+              <div className="flex justify-between items-center pb-2 border-b border-gray-100">
+                <h3 className="font-black text-gray-800 text-xs sm:text-sm flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-700" />
+                  باغداران ثبت شده
+                </h3>
+                <button 
+                  onClick={() => onNavigate('owners')}
+                  className="text-[11px] text-emerald-700 font-bold hover:underline"
+                >
+                  دفترچه مالکان
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {owners.slice(0, 3).map(owner => (
+                  <div key={owner.id} className="flex justify-between items-center p-2 bg-gray-50 rounded-xl text-xs">
+                    <span className="font-bold text-gray-800">{owner.name}</span>
+                    <span className="text-gray-500 font-mono">{toPersianNumbers(owner.mobile || '---')}</span>
+                  </div>
+                ))}
+                {owners.length === 0 && (
+                  <p className="text-xs text-gray-400 text-center py-2">هنوز باغداری ثبت نشده است.</p>
+                )}
+              </div>
+            </div>
+          )}
 
         </div>
 
