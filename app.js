@@ -1,9 +1,16 @@
 // ==============================================================
 // cPanel LiteSpeed / Passenger Node.js Entry Point (app.js)
-// Compatible with /usr/local/lsws/fcgi-bin/lsnode.js
+// Compatible with /usr/local/lsws/fcgi-bin/lsnode.js & ESM ("type": "module")
 // ==============================================================
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
+import http from 'http';
+import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 
 const distServer = path.join(__dirname, 'dist', 'server.cjs');
 
@@ -15,7 +22,6 @@ if (fs.existsSync(distServer)) {
   require(distServer);
 } else {
   console.warn('[AgriManage cPanel] dist/server.cjs not found yet. Starting bootstrap diagnostic server.');
-  const http = require('http');
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`
