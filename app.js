@@ -8,6 +8,9 @@ const path = require('path');
 const distServer = path.join(__dirname, 'dist', 'server.cjs');
 
 if (fs.existsSync(distServer)) {
+  if (!process.env.NODE_ENV) {
+    process.env.NODE_ENV = 'production';
+  }
   console.log('[AgriManage cPanel] Loading compiled server from dist/server.cjs...');
   require(distServer);
 } else {

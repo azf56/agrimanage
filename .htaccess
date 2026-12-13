@@ -18,30 +18,12 @@ ServerSignature Off
   AddType font/ttf .ttf
 </IfModule>
 
-# 2. Enable Rewrite Engine
+# 2. Force HTTPS for avinia.ir only (let cPanel Node.js / Express handle SPA & /assets/* routing)
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  RewriteBase /
-
-  # Force HTTPS for avinia.ir
   RewriteCond %{HTTPS} off
   RewriteCond %{HTTP_HOST} ^(www\.)?avinia\.ir$ [NC]
   RewriteRule ^(.*)$ https://avinia.ir/$1 [L,R=301]
-
-  # Direct pass-through for Vite / React static assets
-  RewriteRule ^assets/(.*)$ - [L]
-
-  # 3. React SPA Fallback: Don't rewrite existing files or directories
-  RewriteCond %{REQUEST_FILENAME} -f [OR]
-  RewriteCond %{REQUEST_FILENAME} -d
-  RewriteRule ^ - [L]
-
-  # Don't rewrite API routes if handled by Node / Passenger
-  RewriteCond %{REQUEST_URI} ^/api [NC]
-  RewriteRule ^ - [L]
-
-  # All other requests route to index.html (SPA client-side routing)
-  RewriteRule ^ index.html [L]
 </IfModule>
 
 # 4. Gzip / Deflate Compression for High Performance

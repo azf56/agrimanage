@@ -89,6 +89,9 @@ app.use((req, res, next) => {
   })(req, res, next);
 });
 app.use(express.json({ limit: '50mb' }));
+app.get('/favicon.ico', (_req, res) => {
+  res.status(204).end();
+});
 
 interface AppDataStore {
   users: any[];
@@ -3643,14 +3646,18 @@ async function startServer() {
   // درج خودکار پارامترهای استاندارد آزمایش آب، خاک و برگ پسته در جدول lookups
   await ensureDefaultLabLookups();
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distPath = isInsideDist ? appDir : path.join(projectRoot, 'dist');
+  const isProductionRuntime =
+    process.env.NODE_ENV === 'production' ||
+    (isInsideDist && fs.existsSync(path.join(distPath, 'index.html')));
+
+  if (!isProductionRuntime) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = isInsideDist ? appDir : path.join(projectRoot, 'dist');
     console.log(`[AgriManage] Serving production static files from: ${distPath}`);
 
     if (fs.existsSync(distPath)) {
@@ -3659,17 +3666,23 @@ async function startServer() {
         maxAge: '1d',
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('.css')) {
-            res.setHeader('Content-Type', 'text/css');
+            res.setHeader('Content-Type', 'text/css; charset=utf-8');
           } else if (filePath.endsWith('.js') || filePath.endsWith('.cjs') || filePath.endsWith('.mjs')) {
-            res.setHeader('Content-Type', 'application/javascript');
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           }
         }
       }));
 
-      // SPA fallback middleware compatible with Express 4 and Express 5 (prevents path-to-regexp wildcard syntax error)
+      // SPA fallback middleware compatible with Express 4 and Express 5 (never hijacks API routes or missing static assets)
       app.use((req, res, next) => {
         if (req.method !== 'GET' || req.path.startsWith('/api')) {
           return next();
+        }
+        if (
+          req.path.startsWith('/assets/') ||
+          /\.(js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|json|txt|xml)$/i.test(req.path)
+        ) {
+          return res.status(404).end();
         }
         const indexHtml = path.join(distPath, 'index.html');
         if (fs.existsSync(indexHtml)) {

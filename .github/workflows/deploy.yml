@@ -24,12 +24,6 @@ jobs:
       - name: Build Project
         run: npm run build
 
-      - name: Copy .htaccess to dist (if exists)
-        run: |
-          if [ -f .htaccess ]; then
-            cp .htaccess dist/.htaccess
-          fi
-
       - name: Deploy dist to cPanel Repository via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
