@@ -2,12 +2,12 @@
 deployment:
   tasks:
     # ------------------------------------------------------------------------
-    # دیپلوی دستی cPanel برای دامنه avinia.ir
-    # محتویات پوشه dist در همین مسیر ریپو (/home/mjzgukzg/repositories/agrimanage)
-    # کپی و به‌روزرسانی می‌شود (بدون انتقال به public_html جداگانه).
+    # دیپلوی cPanel برای زیر‌دامنه agri.avinia.ir
+    # ریپو و اجرای Node.js در /home/mjzgukzg/repositories/agrimanage
+    # فایل‌های dist در پوشه dist باقی می‌مانند و سرویس Node ری‌استارت می‌شود.
     # ------------------------------------------------------------------------
     - export DEPLOYPATH=/home/mjzgukzg/repositories/agrimanage
-    - /bin/mkdir -p $DEPLOYPATH
-    - if [ -d "dist" ]; then /bin/cp -Rf dist/* $DEPLOYPATH/; fi
-    - if [ -f ".htaccess" ]; then /bin/cp -f .htaccess $DEPLOYPATH/.htaccess; fi
-    - /bin/mkdir -p $DEPLOYPATH/tmp && /bin/touch $DEPLOYPATH/tmp/restart.txt
+    - /bin/mkdir -p $DEPLOYPATH/tmp
+    - /bin/chmod 755 $DEPLOYPATH
+    - if [ -d "$DEPLOYPATH/dist" ]; then /bin/find $DEPLOYPATH/dist -type d -exec /bin/chmod 755 {} + && /bin/find $DEPLOYPATH/dist -type f -exec /bin/chmod 644 {} +; fi
+    - /bin/touch $DEPLOYPATH/tmp/restart.txt

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# اسکریپت خودکار بروزرسانی پروژه پسته (AgriManage) از گیت‌هاب برای دامنه avinia.ir
+# اسکریپت خودکار بروزرسانی پروژه پسته (AgriManage) از گیت‌هاب برای زیر‌دامنه agri.avinia.ir
 # این اسکریپت در محیط اختصاصی CloudLinux Node.js 22 اجرا می‌شود.
 # ==============================================================================
 set -e
@@ -74,26 +74,20 @@ chmod 755 . 2>/dev/null || true
 chmod -R 755 dist 2>/dev/null || true
 find dist -type f -exec chmod 644 {} + 2>/dev/null || true
 
-# ۶. انتقال فایل‌های بیلد شده به ریشه دامنه avinia.ir
-echo " [۵/۶] بررسی و انتقال خروجی بیلد به دامنه avinia.ir..."
+# ۶. بررسی پوشه زیر‌دامنه agri.avinia.ir (بدون دستکاری بلوک Passenger در .htaccess)
+echo " [۵/۶] بررسی مسیر زیر‌دامنه agri.avinia.ir و ثبت ری‌استارت..."
 DEPLOY_TARGET=""
-if [ -d "/home/mjzgukzg/public_html/avinia.ir" ]; then
-  DEPLOY_TARGET="/home/mjzgukzg/public_html/avinia.ir"
-elif [ -n "$USER" ] && [ -d "/home/$USER/public_html/avinia.ir" ]; then
-  DEPLOY_TARGET="/home/$USER/public_html/avinia.ir"
-elif [ -n "$USER" ] && [ -d "/home/$USER/avinia.ir" ]; then
-  DEPLOY_TARGET="/home/$USER/avinia.ir"
-else
-  DEPLOY_TARGET="/home/mjzgukzg/public_html/avinia.ir"
-  mkdir -p "$DEPLOY_TARGET" 2>/dev/null || true
+if [ -d "/home/mjzgukzg/agri.avinia.ir" ]; then
+  DEPLOY_TARGET="/home/mjzgukzg/agri.avinia.ir"
+elif [ -n "$USER" ] && [ -d "/home/$USER/agri.avinia.ir" ]; then
+  DEPLOY_TARGET="/home/$USER/agri.avinia.ir"
+elif [ -d "/home/mjzgukzg/public_html/agri.avinia.ir" ]; then
+  DEPLOY_TARGET="/home/mjzgukzg/public_html/agri.avinia.ir"
 fi
 
-echo " -> مسیر هدف برای استقرار: $DEPLOY_TARGET"
-if [ -d "$DEPLOY_TARGET" ]; then
-  cp -R dist/* "$DEPLOY_TARGET/"
-  cp .htaccess "$DEPLOY_TARGET/" 2>/dev/null || true
-  chmod -R 755 "$DEPLOY_TARGET/assets" 2>/dev/null || true
-  find "$DEPLOY_TARGET" -type f -exec chmod 644 {} + 2>/dev/null || true
+if [ -n "$DEPLOY_TARGET" ] && [ -d "$DEPLOY_TARGET" ]; then
+  echo " -> پوشه زیر‌دامنه شناسایی شد: $DEPLOY_TARGET (سرو از طریق Node.js App / dist)"
+  chmod 755 "$DEPLOY_TARGET" 2>/dev/null || true
 fi
 
 # ۷. ارسال دستور راه‌اندازی مجدد به وب‌سرور لایت‌اسپید (LiteSpeed Node Passenger)
@@ -102,5 +96,5 @@ mkdir -p tmp && touch tmp/restart.txt
 
 echo "--------------------------------------------------------"
 echo "  ✓ بروزرسانی و بیلد پروژه با موفقیت به پایان رسید!"
-echo "  سایت https://avinia.ir اکنون به آخرین نسخه گیت‌هاب مجهز شد."
+echo "  سایت https://agri.avinia.ir اکنون آماده سرویس‌دهی است."
 echo "--------------------------------------------------------"

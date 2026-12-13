@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 # اسکریپت بروزرسانی و بیلد دستی سامانه پسته (AgriManage) روی سرور cPanel
-# مسیر ریپو و مقصد نهایی خروجی: /home/mjzgukzg/repositories/agrimanage (دامنه avinia.ir)
+# مسیر ریپو و مقصد نهایی خروجی: /home/mjzgukzg/repositories/agrimanage (زیر‌دامنه agri.avinia.ir)
 # ==============================================================================
 set -e
 
@@ -54,11 +54,8 @@ fi
 npm run build
 export NODE_ENV=production
 
-# ۵. کپی .htaccess در صورت وجود و تنظیم سطح دسترسی امن روی dist
-echo " [۳/۴] به‌روزرسانی dist و تنظیم دسترسی‌ها..."
-if [ -f ".htaccess" ]; then
-  cp -f .htaccess dist/.htaccess
-fi
+# ۵. تنظیم سطح دسترسی امن روی dist (بدون کپی .htaccess مزاحم)
+echo " [۳/۴] تنظیم دسترسی‌ها روی dist..."
 chmod 755 . 2>/dev/null || true
 chmod -R 755 dist 2>/dev/null || true
 find dist -type f -exec chmod 644 {} + 2>/dev/null || true
@@ -70,5 +67,5 @@ touch "$REPO_DIR/tmp/restart.txt"
 
 echo "--------------------------------------------------------"
 echo "  ✓ بیلد با موفقیت در $REPO_DIR/dist انجام و سرویس ری‌استارت شد."
-echo "  دامنه: https://avinia.ir"
+echo "  زیر‌دامنه: https://agri.avinia.ir"
 echo "--------------------------------------------------------"

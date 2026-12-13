@@ -1,6 +1,6 @@
 # ==============================================================
-# .htaccess for avinia.ir (React SPA + Express/Node.js API)
-# Isolated for multi-site cPanel hosting - Does not affect other sites
+# .htaccess for agri.avinia.ir (React SPA + Express/Node.js API)
+# Isolated subdomain hosting on cPanel (do not overwrite Passenger block)
 # ==============================================================
 
 # 1. Security & Basic Settings
@@ -18,12 +18,12 @@ ServerSignature Off
   AddType font/ttf .ttf
 </IfModule>
 
-# 2. Force HTTPS for avinia.ir only (let cPanel Node.js / Express handle SPA & /assets/* routing)
+# 2. Force HTTPS for agri.avinia.ir only (let cPanel Node.js / Express handle SPA & /assets/* routing)
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteCond %{HTTPS} off
-  RewriteCond %{HTTP_HOST} ^(www\.)?avinia\.ir$ [NC]
-  RewriteRule ^(.*)$ https://avinia.ir/$1 [L,R=301]
+  RewriteCond %{HTTP_HOST} ^(www\.)?agri\.avinia\.ir$ [NC]
+  RewriteRule ^(.*)$ https://agri.avinia.ir/$1 [L,R=301]
 </IfModule>
 
 # 4. Gzip / Deflate Compression for High Performance

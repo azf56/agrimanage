@@ -714,18 +714,18 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                 </div>
               </div>
 
-              {/* Step 1: Addon Domain in cPanel */}
+              {/* Step 1: Subdomain in cPanel */}
               <div className="border border-emerald-200 bg-emerald-50/50 rounded-2xl p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="bg-emerald-700 text-white text-xs px-2.5 py-0.5 rounded-full font-bold">گام ۰</span>
-                    <h4 className="text-xs font-black text-emerald-950">ایجاد دامنه افزوده (Addon Domain) در cPanel بدون تداخل با سایت‌های دیگر</h4>
+                    <h4 className="text-xs font-black text-emerald-950">ایجاد زیر‌دامنه اختصاصی (Subdomain) در cPanel بدون تداخل با سایت‌های دیگر</h4>
                   </div>
-                  <span className="text-[11px] text-emerald-800 font-bold bg-white px-2 py-0.5 rounded-md border border-emerald-200">مهم برای عدم بازنویسی سایت‌های دیگر</span>
+                  <span className="text-[11px] text-emerald-800 font-bold bg-white px-2 py-0.5 rounded-md border border-emerald-200">کاملاً ایزوله از public_html</span>
                 </div>
                 <p className="text-xs text-emerald-900 leading-relaxed">
-                  در cPanel به بخش <strong>Domains</strong> (یا <strong>Addon Domains</strong>) بروید و دامنه <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">avinia.ir</code> را اضافه کنید.
-                  دقت کنید که گزینه <strong>Document Root</strong> حتماً مسیر اختصاصی مانند <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">public_html/avinia.ir</code> یا <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">avinia.ir</code> باشد و به هیچ وجه ریشه <code className="bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-mono">public_html/</code> انتخاب نشود تا سایت اصلی شما دست‌نخورده باقی بماند.
+                  در cPanel به بخش <strong>Domains</strong> بروید و زیر‌دامنه <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">agri.avinia.ir</code> را اضافه کنید.
+                  حتماً تیک <strong>Share document root</strong> را بردارید و مسیر اختصاصی بیرون از <code className="bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-mono">public_html</code> (مثلاً <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">agri.avinia.ir</code>) را انتخاب کنید تا با سایت‌هایی مثل <code className="font-mono">agristore</code> تداخل نداشته باشد.
                 </p>
               </div>
 
@@ -733,12 +733,12 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
               <div className="border border-blue-200 bg-blue-50/40 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="bg-blue-700 text-white text-xs px-2 py-0.5 rounded-full font-bold">بخش بک‌اند</span>
-                    <h4 className="text-xs font-black text-blue-950">تنظیم سرویس اجرای بک‌اند در cPanel (Setup Node.js App)</h4>
+                    <span className="bg-blue-700 text-white text-xs px-2 py-0.5 rounded-full font-bold">بخش بک‌اند و فرانت</span>
+                    <h4 className="text-xs font-black text-blue-950">تنظیم سرویس یکپارچه Node.js در cPanel (Setup Node.js App)</h4>
                   </div>
                   <button
                     onClick={() => {
-                      const cfg = `Node.js Version: 22.x (or 20.x)\nApplication Mode: Production\nApplication Root: repositories/agrimanage\nApplication URL: avinia.ir\nApplication Startup File: dist/server.cjs\nEnvironment Variables:\nPORT=3000\nNODE_ENV=production\nVITE_API_BASE_URL=https://avinia.ir/api\nPGHOST=localhost\nPGPORT=5432\nPGDATABASE=mjzgukzg_agrimanage\nPGUSER=YOUR_PG_USER\nPGPASSWORD=YOUR_PG_PASSWORD\nPGSSL=false\n`;
+                      const cfg = `Node.js Version: 22.x (or 20.x)\nApplication Mode: Production\nApplication Root: repositories/agrimanage\nApplication URL: agri.avinia.ir\nApplication Startup File: dist/server.cjs\nEnvironment Variables:\nPORT=3000\nNODE_ENV=production\nAPP_URL=https://agri.avinia.ir\nPGHOST=localhost\nPGPORT=5432\nPGDATABASE=mjzgukzg_agrimanage\nPGUSER=YOUR_PG_USER\nPGPASSWORD=YOUR_PG_PASSWORD\nPGSSL=false\n`;
                       navigator.clipboard.writeText(cfg);
                       setCopiedNodeConfig(true);
                       setTimeout(() => setCopiedNodeConfig(false), 2500);
@@ -755,7 +755,7 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                   <div className="bg-white p-2.5 rounded-xl border border-blue-200">
                     <span className="text-gray-500 block text-[11px]">نسخه نودجی‌اس (Node.js version):</span>
-                    <span className="font-bold font-mono text-blue-900">20.x یا 18.x (LTS)</span>
+                    <span className="font-bold font-mono text-blue-900">22.x یا 20.x (LTS)</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-xl border border-blue-200">
                     <span className="text-gray-500 block text-[11px]">حالت برنامه (Application mode):</span>
@@ -766,16 +766,16 @@ export const CpanelDbModal: React.FC<CpanelDbModalProps> = ({
                     <span className="font-bold font-mono text-emerald-700 dir-ltr text-right block">repositories/agrimanage</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-xl border border-blue-200">
-                    <span className="text-gray-500 block text-[11px]">آدرس دامنه برنامه (Application URL):</span>
-                    <span className="font-bold font-mono text-blue-900 dir-ltr text-right block">avinia.ir</span>
+                    <span className="text-gray-500 block text-[11px]">آدرس زیر‌دامنه (Application URL):</span>
+                    <span className="font-bold font-mono text-blue-900 dir-ltr text-right block">agri.avinia.ir</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-xl border border-blue-200 md:col-span-2">
                     <span className="text-gray-500 block text-[11px]">فایل راه‌انداز اولیه (Application startup file):</span>
                     <span className="font-bold font-mono text-blue-900">dist/server.cjs</span>
-                    <span className="text-[11px] text-gray-500 mr-2">(تولید شده توسط اسکریپت بیلد esbuild سرور Express)</span>
+                    <span className="text-[11px] text-gray-500 mr-2">(بک‌اند Express + سرو خودکار فرانت‌اند از dist)</span>
                   </div>
                 </div>
-                <p className="text-[11px] text-blue-800">پس از ایجاد، دکمه <strong>Run NPM Install</strong> را در همان صفحه بزنید تا کتابخانه‌ها نصب شوند و سپس روی <strong>Start / Restart</strong> کلیک کنید.</p>
+                <p className="text-[11px] text-blue-800">پس از ایجاد، دکمه <strong>Save</strong> و سپس <strong>Start / Restart</strong> را بزنید. در پوشه DocumentRoot زیر‌دامنه دستی تغییر ندهید تا بلوک خودکار Passenger باقی بماند.</p>
               </div>
 
               {/* Step 3: cPanel Git™ Version Control */}
@@ -912,10 +912,10 @@ git clone git@github.com:YOUR_GITHUB_USER/agrimanage.git ~/repositories/agrimana
                     </div>
                     <div className="space-y-2 flex-1">
                       <div className="flex items-center justify-between">
-                        <div className="font-bold text-gray-900">فایل استقرار خودکار (<code className="text-emerald-800 font-mono">.cpanel.yml</code>) مخصوص avinia.ir:</div>
+                        <div className="font-bold text-gray-900">فایل استقرار خودکار (<code className="text-emerald-800 font-mono">.cpanel.yml</code>) مخصوص agri.avinia.ir:</div>
                         <button
                           onClick={() => {
-                            const yaml = `---\ndeployment:\n  tasks:\n    - export DEPLOYPATH=$(if [ -d "/home/$USER/public_html/avinia.ir" ]; then echo "/home/$USER/public_html/avinia.ir/"; else echo "/home/$USER/avinia.ir/"; fi)\n    - /bin/mkdir -p $DEPLOYPATH\n    - /bin/cp -R dist/* $DEPLOYPATH/\n    - /bin/cp .htaccess $DEPLOYPATH/ 2>/dev/null || true\n`;
+                            const yaml = `---\ndeployment:\n  tasks:\n    - export DEPLOYPATH=/home/mjzgukzg/repositories/agrimanage\n    - /bin/mkdir -p $DEPLOYPATH/tmp\n    - /bin/chmod 755 $DEPLOYPATH\n    - /bin/touch $DEPLOYPATH/tmp/restart.txt\n`;
                             navigator.clipboard.writeText(yaml);
                             setCopiedCpanelYml(true);
                             setTimeout(() => setCopiedCpanelYml(false), 2500);
@@ -927,32 +927,32 @@ git clone git@github.com:YOUR_GITHUB_USER/agrimanage.git ~/repositories/agrimana
                         </button>
                       </div>
                       <p className="text-gray-600 leading-relaxed font-medium">
-                        این فایل از پیش در ریشه پروژه شما ایجاد شده است. این اسکریپت هوشمند مسیر دامنه <code className="text-gray-800 font-mono">avinia.ir</code> را شناسایی کرده و فایل‌ها را فقط در همان پوشه کپی می‌کند تا سایت اصلی هاست آسیبی نبیند:
+                        این فایل بدون دستکاری <code className="text-gray-800 font-mono">.htaccess</code> زیر‌دامنه <code className="text-gray-800 font-mono">agri.avinia.ir</code>، دسترسی پوشه پروژه را اصلاح و سرویس Node.js را ری‌استارت می‌کند:
                       </p>
                       <pre className="p-3 bg-slate-900 text-emerald-400 rounded-xl font-mono text-[11px] dir-ltr text-left overflow-x-auto border border-slate-800">
 {`---
 deployment:
   tasks:
-    - export DEPLOYPATH=$(if [ -d "/home/$USER/public_html/avinia.ir" ]; then echo "/home/$USER/public_html/avinia.ir/"; else echo "/home/$USER/avinia.ir/"; fi)
-    - /bin/mkdir -p $DEPLOYPATH
-    - /bin/cp -R dist/* $DEPLOYPATH/
-    - /bin/cp .htaccess $DEPLOYPATH/ 2>/dev/null || true`}
+    - export DEPLOYPATH=/home/mjzgukzg/repositories/agrimanage
+    - /bin/mkdir -p $DEPLOYPATH/tmp
+    - /bin/chmod 755 $DEPLOYPATH
+    - /bin/touch $DEPLOYPATH/tmp/restart.txt`}
                       </pre>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Step 4: .htaccess for avinia.ir */}
+              {/* Step 4: .htaccess note for agri.avinia.ir */}
               <div className="border border-purple-200 bg-purple-50/40 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="bg-purple-700 text-white text-xs px-2 py-0.5 rounded-full font-bold">وب‌سرور آپاچی</span>
-                    <h4 className="text-xs font-black text-purple-950">فایل تنظیمات .htaccess اختصاصی دامنه avinia.ir (پشتیبانی از React SPA و SSL)</h4>
+                    <span className="bg-purple-700 text-white text-xs px-2 py-0.5 rounded-full font-bold">نکته مهم Passenger</span>
+                    <h4 className="text-xs font-black text-purple-950">تنظیم .htaccess در زیر‌دامنه agri.avinia.ir (بدون پاک کردن بلوک Node.js)</h4>
                   </div>
                   <button
                     onClick={() => {
-                      const htContent = `# .htaccess for avinia.ir\nOptions -Indexes\nServerSignature Off\n\n<IfModule mod_rewrite.c>\n  RewriteEngine On\n  RewriteBase /\n\n  # Force HTTPS\n  RewriteCond %{HTTPS} off\n  RewriteCond %{HTTP_HOST} ^(www\\.)?avinia\\.ir$ [NC]\n  RewriteRule ^(.*)$ https://avinia.ir/$1 [L,R=301]\n\n  # SPA Fallback\n  RewriteCond %{REQUEST_FILENAME} -f [OR]\n  RewriteCond %{REQUEST_FILENAME} -d\n  RewriteRule ^ - [L]\n\n  RewriteCond %{REQUEST_URI} ^/api [NC]\n  RewriteRule ^ - [L]\n\n  RewriteRule ^ index.html [L]\n</IfModule>\n`;
+                      const htContent = `# Optional HTTPS redirect for agri.avinia.ir (append ONLY if needed, keep cPanel Passenger block intact)\n<IfModule mod_rewrite.c>\n  RewriteEngine On\n  RewriteCond %{HTTPS} off\n  RewriteCond %{HTTP_HOST} ^(www\\.)?agri\\.avinia\\.ir$ [NC]\n  RewriteRule ^(.*)$ https://agri.avinia.ir/$1 [L,R=301]\n</IfModule>\n`;
                       navigator.clipboard.writeText(htContent);
                       setCopiedHtaccess(true);
                       setTimeout(() => setCopiedHtaccess(false), 2500);
@@ -960,35 +960,24 @@ deployment:
                     className="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-800 border border-purple-300 rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-sm"
                   >
                     {copiedHtaccess ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedHtaccess ? 'کپی شد!' : 'کپی فایل .htaccess'}
+                    {copiedHtaccess ? 'کپی شد!' : 'کپی ریدایرکت HTTPS'}
                   </button>
                 </div>
                 <p className="text-xs text-purple-900 leading-relaxed">
-                  فایل <code className="bg-white px-1.5 py-0.5 rounded font-mono font-bold text-purple-800">.htaccess</code> در پوشه دامنه <code className="font-mono">avinia.ir</code> قرار می‌گیرد و تضمین می‌کند که روت‌های ری‌اکت در هنگام رفرش صفحه با خطای ۴۰۴ مواجه نشوند و درخواست‌های <code className="font-mono">/api</code> به درستی هدایت شوند.
+                  در حالت Node.js یکپارچه، مسیریابی React SPA و فایل‌های <code className="bg-white px-1.5 py-0.5 rounded font-mono font-bold text-purple-800">/assets/*</code> مستقیماً توسط <code className="font-mono">dist/server.cjs</code> انجام می‌شود. هرگز <code className="font-mono">.htaccess</code> دستی با قانون <code className="font-mono">RewriteRule ^ index.html</code> در روت <code className="font-mono">agri.avinia.ir</code> نگذارید تا بلوک <code className="font-mono">CLOUDLINUX PASSENGER</code> خراب نشود و خطای ۴۰۳ رخ ندهد.
                 </p>
-                <pre className="p-3 bg-slate-900 text-purple-300 rounded-xl font-mono text-[11px] dir-ltr text-left overflow-x-auto border border-slate-800">
-{`# React SPA Rewrite & HTTPS for avinia.ir
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteBase /
-  RewriteCond %{REQUEST_FILENAME} -f [OR]
-  RewriteCond %{REQUEST_FILENAME} -d
-  RewriteRule ^ - [L]
-  RewriteRule ^ index.html [L]
-</IfModule>`}
-                </pre>
               </div>
 
-              {/* Method 2: GitHub Actions CI/CD for avinia.ir */}
+              {/* Method 2: GitHub Actions CI/CD for agri.avinia.ir */}
               <div className="border border-indigo-200 bg-indigo-50/40 rounded-2xl p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="bg-indigo-700 text-white text-xs px-2 py-0.5 rounded-full font-bold">روش ۲</span>
-                    <h4 className="text-xs font-black text-indigo-950">استقرار خودکار به دامنه avinia.ir با GitHub Actions (بدون مصرف رم سرور)</h4>
+                    <h4 className="text-xs font-black text-indigo-950">استقرار خودکار به repositories/agrimanage/dist با GitHub Actions</h4>
                   </div>
                   <button
                     onClick={() => {
-                      const actionYml = `name: Deploy AgriManage to cPanel (avinia.ir)\n\non:\n  push:\n    branches: [ main ]\n\njobs:\n  build-and-deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n      - run: npm ci\n      - run: npm run build\n      - name: Sync to avinia.ir\n        uses: SamKirkland/FTP-Deploy-Action@v4.3.5\n        with:\n          server: \${{ secrets.CPANEL_FTP_SERVER }}\n          username: \${{ secrets.CPANEL_FTP_USERNAME }}\n          password: \${{ secrets.CPANEL_FTP_PASSWORD }}\n          local-dir: ./dist/\n          server-dir: /public_html/avinia.ir/\n`;
+                      const actionYml = `name: Deploy AgriManage to cPanel Repo (agri.avinia.ir)\n\non:\n  push:\n    branches: [ main ]\n\njobs:\n  build-and-deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n          cache: 'npm'\n      - run: npm install --no-audit --no-fund\n      - run: npm run build\n      - name: Deploy dist to cPanel Repository via FTP\n        uses: SamKirkland/FTP-Deploy-Action@v4.3.5\n        with:\n          server: \${{ secrets.CPANEL_FTP_SERVER }}\n          username: \${{ secrets.CPANEL_FTP_USERNAME }}\n          password: \${{ secrets.CPANEL_FTP_PASSWORD }}\n          local-dir: ./dist/\n          server-dir: /dist/\n          dangerous-clean-slate: false\n`;
                       navigator.clipboard.writeText(actionYml);
                       setCopiedActionYml(true);
                       setTimeout(() => setCopiedActionYml(false), 2500);
@@ -996,17 +985,17 @@ deployment:
                     className="px-2.5 py-1 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-sm"
                   >
                     {copiedActionYml ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedActionYml ? 'کپی شد!' : 'کپی workflow اختصاصی avinia.ir'}
+                    {copiedActionYml ? 'کپی شد!' : 'کپی workflow اختصاصی agri.avinia.ir'}
                   </button>
                 </div>
                 <p className="text-xs text-gray-700 leading-relaxed font-medium">
-                  با این متد، پروژه بر روی سرورهای GitHub کامپایل شده و خروجی پوشه <code className="bg-white px-1 py-0.5 rounded border font-mono">dist</code> مستقیماً از طریق اکانت FTP به مسیر <code className="bg-white px-1.5 py-0.5 rounded border font-mono font-bold text-indigo-900">/public_html/avinia.ir/</code> منتقل می‌گردد و هیچ تداخلی با سایر سایت‌های هاست شما ندارد.
+                  با این متد، پروژه روی سرورهای GitHub کامپایل شده و پوشه <code className="bg-white px-1 py-0.5 rounded border font-mono">dist</code> مستقیماً به مسیر <code className="bg-white px-1.5 py-0.5 rounded border font-mono font-bold text-indigo-900">repositories/agrimanage/dist/</code> آپلود می‌شود تا زیر‌دامنه <code className="font-mono">agri.avinia.ir</code> بدون مصرف رم هاست به‌روز گردد.
                 </p>
                 <div className="bg-white p-3 rounded-xl border border-indigo-200 text-xs space-y-2">
                   <div className="font-bold text-indigo-900">اقدامات ساده راه‌اندازی:</div>
                   <ol className="list-decimal list-inside space-y-1 text-gray-700 pr-1">
-                    <li>فایل آماده <code className="text-indigo-800 font-mono">.github/workflows/deploy.yml</code> با مقصد <code className="font-mono font-bold">/public_html/avinia.ir/</code> تنظیم شده است.</li>
-                    <li>در cPanel وارد <strong>FTP Accounts</strong> شوید و یک اکانت FTP برای دامنه <code className="font-mono">avinia.ir</code> با دسترسی به همان پوشه بسازید.</li>
+                    <li>فایل آماده <code className="text-indigo-800 font-mono">.github/workflows/deploy.yml</code> با مقصد <code className="font-mono font-bold">/dist/</code> تنظیم شده است.</li>
+                    <li>در cPanel وارد <strong>FTP Accounts</strong> شوید و یک اکانت FTP با مسیر ریشه <code className="font-mono">repositories/agrimanage</code> بسازید.</li>
                     <li>در GitHub به <strong>Settings &larr; Secrets and variables &larr; Actions</strong> بروید و ۳ مقدار <code className="font-mono">CPANEL_FTP_SERVER</code>، <code className="font-mono">CPANEL_FTP_USERNAME</code> و <code className="font-mono">CPANEL_FTP_PASSWORD</code> را تعریف کنید.</li>
                   </ol>
                 </div>
@@ -1020,31 +1009,23 @@ deployment:
                 </div>
                 <div className="text-xs text-rose-950 space-y-2">
                   <p className="leading-relaxed">
-                    <strong>علت خطای ۱ (Cannot find module):</strong> نودجی‌اس به دنبال فایل بیلدشده <code className="bg-white px-1.5 py-0.5 rounded font-mono text-rose-800">dist/server.cjs</code> می‌گردد اما هنوز دستور <code className="bg-white px-1.5 py-0.5 rounded font-mono">npm run build</code> در پوشه پروژه اجرا نشده است. همچنین می‌توانید فایل آغازین (Startup File) را در cPanel برابر <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">app.js</code> بگذارید.
+                    <strong>علت خطای ۱ (Cannot find module):</strong> نودجی‌اس به دنبال فایل بیلدشده <code className="bg-white px-1.5 py-0.5 rounded font-mono text-rose-800">dist/server.cjs</code> می‌گردد اما هنوز بیلد در پوشه <code className="font-mono">dist</code> وجود ندارد. Startup File را روی <code className="bg-white px-1.5 py-0.5 rounded font-mono text-emerald-800 font-bold">dist/server.cjs</code> قرار دهید.
                   </p>
                   <p className="leading-relaxed">
-                    <strong>علت خطای ۲ (403 Forbidden و MIME Type):</strong> دسترسی پوشه <code className="bg-white px-1.5 py-0.5 rounded font-mono">assets</code> یا فایل‌های آن بعد از آپلود یا اکسترکت روی <code className="bg-white px-1.5 py-0.5 rounded font-mono">600</code> یا <code className="bg-white px-1.5 py-0.5 rounded font-mono">700</code> مانده است که وب‌سرور لایت‌اسپید مانع دانلود آن می‌شود.
+                    <strong>علت خطای ۲ (403 Forbidden):</strong> دسترسی پوشه <code className="bg-white px-1.5 py-0.5 rounded font-mono">dist</code> روی <code className="bg-white px-1.5 py-0.5 rounded font-mono">700</code> مانده یا بلوک Passenger در <code className="font-mono">.htaccess</code> زیر‌دامنه <code className="font-mono">agri.avinia.ir</code> حذف شده است.
                   </p>
                 </div>
                 <div className="space-y-1">
                   <span className="text-[11px] font-bold text-rose-900 flex items-center gap-1.5">
                     <Terminal className="w-3.5 h-3.5 text-rose-700" />
-                    دستور ۳۰ ثانیه‌ای حل کامل هر دو خطا در Terminal سی‌پنل:
+                    دستور ۳۰ ثانیه‌ای اصلاح پرمیشن و ری‌استارت در Terminal سی‌پنل:
                   </span>
                   <pre className="p-3 bg-slate-900 text-rose-300 rounded-xl font-mono text-[11px] dir-ltr text-left overflow-x-auto border border-slate-800">
-{`# ۱. رفتن به پوشه و بیلد کامل فرانت‌اند و بک‌اند
-cd ~/repositories/agrimanage
-npm install
-npm run build
-
-# ۲. اصلاح پرمیشن‌ها (پوشه‌ها 755 و فایل‌ها 644) جهت رفع خطای 403
-chmod 755 ~/repositories/agrimanage
-chmod -R 755 ~/repositories/agrimanage/dist
-find ~/repositories/agrimanage/dist -type f -exec chmod 644 {} +
-
-# ۳. اگر فایل‌ها در public_html/avinia.ir کپی شده‌اند:
-chmod -R 755 ~/public_html/avinia.ir/assets 2>/dev/null || true
-find ~/public_html/avinia.ir -type f -exec chmod 644 {} + 2>/dev/null || true`}
+{`cd ~/repositories/agrimanage
+chmod 755 .
+find dist -type d -exec chmod 755 {} +
+find dist -type f -exec chmod 644 {} +
+mkdir -p tmp && touch tmp/restart.txt`}
                   </pre>
                 </div>
               </div>
@@ -1059,19 +1040,15 @@ find ~/public_html/avinia.ir -type f -exec chmod 644 {} + 2>/dev/null || true`}
                   <span className="text-[10px] text-gray-500 font-mono">Bash Shell</span>
                 </div>
                 <pre className="text-[11px] text-emerald-300 font-mono bg-black/50 p-3 rounded-xl dir-ltr text-left overflow-x-auto leading-relaxed border border-gray-800">
-{`# 1. رفتن به پوشه مخازن و کلون یا آپدیت کد
-mkdir -p ~/repositories && cd ~/repositories
-git clone git@github.com:YOUR_USERNAME/agrimanage.git
-cd agrimanage
+{`# 1. کلون یا آپدیت مخزن
+cd ~/repositories/agrimanage && git pull origin main
 
-# 2. نصب وابستگی‌ها و ایجاد خروجی فرانت و بک‌اند
-npm install
-npm run build
+# 2. نصب وابستگی‌ها و بیلد فرانت و بک‌اند (در صورت بیلد دستی روی هاست)
+npm install && npm run build
 
-# 3. انتقال فرانت‌اند به داکیومنت روت دامنه avinia.ir
-mkdir -p ~/public_html/avinia.ir
-cp -r dist/* ~/public_html/avinia.ir/
-cp .htaccess ~/public_html/avinia.ir/`}
+# 3. اصلاح پرمیشن‌ها و ری‌استارت Node.js زیر‌دامنه agri.avinia.ir
+chmod 755 . && find dist -type d -exec chmod 755 {} + && find dist -type f -exec chmod 644 {} +
+mkdir -p tmp && touch tmp/restart.txt`}
                 </pre>
               </div>
 

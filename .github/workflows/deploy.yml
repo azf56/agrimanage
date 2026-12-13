@@ -1,4 +1,4 @@
-name: Deploy AgriManage to cPanel Repo (avinia.ir)
+name: Deploy AgriManage to cPanel Repo (agri.avinia.ir)
 
 on:
   push:
