@@ -1,5 +1,4 @@
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import mysql from 'mysql2/promise';
 import type { Pool as MySqlPool, RowDataPacket } from 'mysql2/promise';
@@ -3652,6 +3651,7 @@ async function startServer() {
     (isInsideDist && fs.existsSync(path.join(distPath, 'index.html')));
 
   if (!isProductionRuntime) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
