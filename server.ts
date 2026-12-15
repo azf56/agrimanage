@@ -106,6 +106,7 @@ interface AppDataStore {
   op_types: any[];
   consultations: any[];
   lookups: any[];
+  weather_thresholds?: Record<string, any>;
 }
 
 const seedOwners = [
@@ -408,7 +409,8 @@ const defaultData: AppDataStore = {
     { id: 'opt_5', label: 'برداشت و فرآوری پسته', category: 'labor-based', iconName: 'ClipboardCheck' },
   ],
   consultations: [],
-  lookups: defaultLookupItems
+  lookups: defaultLookupItems,
+  weather_thresholds: undefined
 };
 
 let localStore: AppDataStore = { ...defaultData };
@@ -431,6 +433,7 @@ function loadLocalStore() {
         messages: (parsed.messages && parsed.messages.length > 0) ? parsed.messages : defaultData.messages,
         op_types: (parsed.op_types && parsed.op_types.length > 0) ? parsed.op_types : defaultData.op_types,
         lookups: (parsed.lookups && parsed.lookups.length > 0) ? parsed.lookups : defaultData.lookups,
+        weather_thresholds: parsed.weather_thresholds && typeof parsed.weather_thresholds === 'object' ? parsed.weather_thresholds : undefined,
       };
     } else {
       saveLocalStore();
@@ -685,6 +688,14 @@ async function loadAndEnsurePostgresSchema(pool: PgPool): Promise<void> {
           console.warn('[PostgreSQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
         }
       }
+      if (table === 'tasks' && !cols.has('operation_type')) {
+        try {
+          await client.query(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "operation_type" VARCHAR(40) DEFAULT NULL`);
+          schemaAltered = true;
+        } catch (err: any) {
+          console.warn('[PostgreSQL] عدم امکان افزودن ستون operation_type به جدول tasks:', err?.message);
+        }
+      }
       if (table === 'lab_analyses') {
         const extraPgCols: Array<[string, string]> = [
           ['water_source_id', 'VARCHAR(36) DEFAULT NULL'],
@@ -707,6 +718,23 @@ async function loadAndEnsurePostgresSchema(pool: PgPool): Promise<void> {
             }
           }
         }
+      }
+    }
+
+    if (!dbSchemaCache.has('app_settings')) {
+      try {
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS "app_settings" (
+            "key_name" VARCHAR(100) PRIMARY KEY,
+            "value_text" TEXT DEFAULT NULL,
+            "description" VARCHAR(255) DEFAULT NULL,
+            "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn('[PostgreSQL] عدم امکان ساخت جدول app_settings:', err?.message);
       }
     }
 
@@ -858,6 +886,14 @@ async function loadAndEnsureMySQLSchema(pool: MySqlPool): Promise<void> {
         console.warn('[MySQL] عدم امکان افزودن ستون prior_history به جدول lands:', err?.message);
       }
     }
+    if (table === 'tasks' && !cols.has('operation_type')) {
+      try {
+        await pool.query('ALTER TABLE `tasks` ADD COLUMN `operation_type` VARCHAR(40) NULL DEFAULT NULL');
+        schemaAltered = true;
+      } catch (err: any) {
+        console.warn('[MySQL] عدم امکان افزودن ستون operation_type به جدول tasks:', err?.message);
+      }
+    }
     if (table === 'lab_analyses') {
       const extraMysqlCols: Array<[string, string]> = [
         ['water_source_id', 'VARCHAR(36) DEFAULT NULL'],
@@ -880,6 +916,24 @@ async function loadAndEnsureMySQLSchema(pool: MySqlPool): Promise<void> {
           }
         }
       }
+    }
+  }
+
+  if (!dbSchemaCache.has('app_settings')) {
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS \`app_settings\` (
+          \`key_name\` VARCHAR(100) NOT NULL,
+          \`value_text\` LONGTEXT NULL DEFAULT NULL,
+          \`description\` VARCHAR(255) NULL DEFAULT NULL,
+          \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (\`key_name\`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      schemaAltered = true;
+    } catch (err: any) {
+      console.warn('[MySQL] عدم امکان ساخت جدول app_settings:', err?.message);
     }
   }
 
@@ -2408,6 +2462,130 @@ app.post('/api/settings', (req, res) => {
     currentSettings.customApiKey = customApiKey.trim();
   }
   res.json({ success: true, settings: { ...currentSettings, customApiKey: currentSettings.customApiKey ? '********' : '' } });
+});
+
+const DEFAULT_WEATHER_THRESHOLDS = {
+  cultivarPreset: 'ohadi',
+  sprayMaxWind: 18,
+  sprayMaxTemp: 34,
+  sprayMinHumidity: 25,
+  frostWarningTemp: 2,
+  frostCriticalTemp: -1,
+  heatStressTemp: 39,
+  fungalHumidityMin: 72,
+  effectiveRainMm: 4,
+  highEt0Threshold: 5.5,
+  chillingMaxTemp: 7.2,
+  chillingTargetHours: 800
+};
+
+function sanitizeWeatherThresholds(raw: any): typeof DEFAULT_WEATHER_THRESHOLDS {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const clampNum = (val: any, fallback: number, min: number, max: number, decimals = 1) => {
+    const num = Number(toEnglishDigits(String(val ?? '')));
+    if (!Number.isFinite(num)) return fallback;
+    const bounded = Math.min(max, Math.max(min, num));
+    const factor = Math.pow(10, decimals);
+    return Math.round(bounded * factor) / factor;
+  };
+  const presetRaw = typeof src.cultivarPreset === 'string' ? src.cultivarPreset.trim().slice(0, 40) : DEFAULT_WEATHER_THRESHOLDS.cultivarPreset;
+  const allowedPresets = ['ahmad_aghaei', 'ohadi', 'kalleh_ghouchi', 'akbari', 'custom'];
+  return {
+    cultivarPreset: allowedPresets.includes(presetRaw) ? presetRaw : 'custom',
+    sprayMaxWind: clampNum(src.sprayMaxWind, DEFAULT_WEATHER_THRESHOLDS.sprayMaxWind, 8, 35, 0),
+    sprayMaxTemp: clampNum(src.sprayMaxTemp, DEFAULT_WEATHER_THRESHOLDS.sprayMaxTemp, 24, 44, 0),
+    sprayMinHumidity: clampNum(src.sprayMinHumidity, DEFAULT_WEATHER_THRESHOLDS.sprayMinHumidity, 10, 60, 0),
+    frostWarningTemp: clampNum(src.frostWarningTemp, DEFAULT_WEATHER_THRESHOLDS.frostWarningTemp, -5, 8, 1),
+    frostCriticalTemp: clampNum(src.frostCriticalTemp, DEFAULT_WEATHER_THRESHOLDS.frostCriticalTemp, -12, 4, 1),
+    heatStressTemp: clampNum(src.heatStressTemp, DEFAULT_WEATHER_THRESHOLDS.heatStressTemp, 32, 48, 0),
+    fungalHumidityMin: clampNum(src.fungalHumidityMin, DEFAULT_WEATHER_THRESHOLDS.fungalHumidityMin, 50, 95, 0),
+    effectiveRainMm: clampNum(src.effectiveRainMm, DEFAULT_WEATHER_THRESHOLDS.effectiveRainMm, 1, 25, 1),
+    highEt0Threshold: clampNum(src.highEt0Threshold, DEFAULT_WEATHER_THRESHOLDS.highEt0Threshold, 2, 12, 1),
+    chillingMaxTemp: clampNum(src.chillingMaxTemp, DEFAULT_WEATHER_THRESHOLDS.chillingMaxTemp, 2, 12, 1),
+    chillingTargetHours: clampNum(src.chillingTargetHours, DEFAULT_WEATHER_THRESHOLDS.chillingTargetHours, 200, 1500, 0)
+  };
+}
+
+async function readWeatherThresholdsFromDb(): Promise<typeof DEFAULT_WEATHER_THRESHOLDS> {
+  if (activeDbEngine === 'postgresql' && pgPool) {
+    try {
+      const { rows } = await pgPool.query(
+        'SELECT "value_text" FROM "app_settings" WHERE "key_name" = $1 LIMIT 1',
+        ['weather_thresholds']
+      );
+      if (rows[0]?.value_text) {
+        return sanitizeWeatherThresholds(JSON.parse(String(rows[0].value_text)));
+      }
+    } catch (err: any) {
+      console.warn('[PostgreSQL] خطا در خواندن weather_thresholds:', err?.message);
+    }
+  } else if (activeDbEngine === 'mysql' && mysqlPool) {
+    try {
+      const [rows] = await mysqlPool.query<RowDataPacket[]>(
+        'SELECT `value_text` FROM `app_settings` WHERE `key_name` = ? LIMIT 1',
+        ['weather_thresholds']
+      );
+      if (rows[0]?.value_text) {
+        return sanitizeWeatherThresholds(JSON.parse(String(rows[0].value_text)));
+      }
+    } catch (err: any) {
+      console.warn('[MySQL] خطا در خواندن weather_thresholds:', err?.message);
+    }
+  }
+
+  if (localStore.weather_thresholds) {
+    return sanitizeWeatherThresholds(localStore.weather_thresholds);
+  }
+  return { ...DEFAULT_WEATHER_THRESHOLDS };
+}
+
+async function saveWeatherThresholdsToDb(thresholds: typeof DEFAULT_WEATHER_THRESHOLDS): Promise<void> {
+  const serialized = JSON.stringify(thresholds);
+  const desc = 'آستانه‌های اقلیمی منطقه‌ای و نیاز سرمایی باغات پسته';
+
+  if (activeDbEngine === 'postgresql' && pgPool) {
+    await pgPool.query(
+      `INSERT INTO "app_settings" ("key_name", "value_text", "description", "updated_at")
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT ("key_name") DO UPDATE
+       SET "value_text" = EXCLUDED."value_text",
+           "description" = EXCLUDED."description",
+           "updated_at" = NOW()`,
+      ['weather_thresholds', serialized, desc]
+    );
+  } else if (activeDbEngine === 'mysql' && mysqlPool) {
+    await mysqlPool.query(
+      `INSERT INTO \`app_settings\` (\`key_name\`, \`value_text\`, \`description\`)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+       \`value_text\` = VALUES(\`value_text\`),
+       \`description\` = VALUES(\`description\`),
+       \`updated_at\` = NOW()`,
+      ['weather_thresholds', serialized, desc]
+    );
+  }
+
+  localStore.weather_thresholds = thresholds;
+  saveLocalStore();
+}
+
+app.get('/api/weather/thresholds', requireAuth, async (_req, res) => {
+  try {
+    const thresholds = await readWeatherThresholdsFromDb();
+    res.json({ thresholds });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'خطا در دریافت آستانه‌های اقلیمی' });
+  }
+});
+
+app.post('/api/weather/thresholds', requireRoles(['admin', 'operator', 'expert']), async (req, res) => {
+  try {
+    const clean = sanitizeWeatherThresholds(req.body?.thresholds || req.body);
+    await saveWeatherThresholdsToDb(clean);
+    res.json({ success: true, thresholds: clean });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'خطا در ذخیره آستانه‌های اقلیمی' });
+  }
 });
 
 // دریافت کل داده‌های فعال سامانه (از MySQL و در صورت خطا از JSON)

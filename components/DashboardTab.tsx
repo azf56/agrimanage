@@ -1,5 +1,5 @@
 import React from 'react';
-import { Owner, Land, WaterSource, Visit, LabAnalysis, Task, User } from '../types';
+import { Owner, Land, WaterSource, Visit, LabAnalysis, Task, User, AgroClimateThresholds } from '../types';
 import { 
   Trees, 
   Droplets, 
@@ -26,6 +26,7 @@ interface DashboardTabProps {
   labAnalyses: LabAnalysis[];
   tasks: Task[];
   user: User | null;
+  thresholds?: AgroClimateThresholds;
   onNavigate: (tab: any) => void;
 }
 
@@ -37,6 +38,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   labAnalyses,
   tasks,
   user,
+  thresholds,
   onNavigate
 }) => {
   const isFarmer = user?.role === 'farmer';
@@ -306,6 +308,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         visits={visits} 
         tasks={tasks}
         mode="forecastOnly"
+        thresholds={thresholds}
         onOpenFullWeather={() => onNavigate('calendar')}
       />
 

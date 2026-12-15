@@ -307,6 +307,51 @@ export type PlantTest = LabAnalysis;
 
 export type TaskCategory = 'pest_control' | 'nutrition' | 'agronomy';
 
+export type PistachioOperationType =
+  | 'spraying'
+  | 'irrigation'
+  | 'nutrition'
+  | 'pruning_winter'
+  | 'general';
+
+export type CalendarOperationFilter =
+  | 'all'
+  | 'spraying'
+  | 'irrigation'
+  | 'nutrition'
+  | 'pruning_winter'
+  | 'climate_risk';
+
+export interface AgroClimateThresholds {
+  cultivarPreset: string;
+  sprayMaxWind: number;       // km/h (default 18)
+  sprayMaxTemp: number;       // °C (default 34)
+  sprayMinHumidity: number;   // % (default 25)
+  frostWarningTemp: number;   // °C (default 2)
+  frostCriticalTemp: number;  // °C (default -1)
+  heatStressTemp: number;     // °C (default 39)
+  fungalHumidityMin: number;  // % (default 72)
+  effectiveRainMm: number;    // mm (default 4)
+  highEt0Threshold: number;   // mm/day (default 5.5)
+  chillingMaxTemp: number;    // °C (default 7.2)
+  chillingTargetHours: number; // hours (default 800)
+}
+
+export const DEFAULT_AGRO_THRESHOLDS: AgroClimateThresholds = {
+  cultivarPreset: 'ohadi',
+  sprayMaxWind: 18,
+  sprayMaxTemp: 34,
+  sprayMinHumidity: 25,
+  frostWarningTemp: 2,
+  frostCriticalTemp: -1,
+  heatStressTemp: 39,
+  fungalHumidityMin: 72,
+  effectiveRainMm: 4,
+  highEt0Threshold: 5.5,
+  chillingMaxTemp: 7.2,
+  chillingTargetHours: 800
+};
+
 export interface Task {
   id: string;
   landId: string;
@@ -314,6 +359,7 @@ export interface Task {
   sourceRecommendation?: string; // متن توصیه کارشناسی اصلی
   visitDate?: string; // تاریخ بازدید مبدا
   category: TaskCategory; // pest_control | nutrition | agronomy
+  operationType?: PistachioOperationType; // نوع عملیات برای تطبیق هوشمند آب‌وهوا
   title: string;
   description?: string;
   dueDate?: string;

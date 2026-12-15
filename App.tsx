@@ -40,9 +40,12 @@ import {
   LabAnalysis, 
   Task, 
   Message,
-  LookupItem
+  LookupItem,
+  AgroClimateThresholds,
+  DEFAULT_AGRO_THRESHOLDS
 } from './types';
 import { defaultLookupItems } from './defaultLookups';
+import { fetchWeatherThresholds, saveWeatherThresholds } from './weatherService';
 
 import DashboardTab from './components/DashboardTab';
 import AraziTab from './components/AraziTab';
@@ -111,6 +114,7 @@ export const App: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [lookups, setLookups] = useState<LookupItem[]>(defaultLookupItems);
+  const [weatherThresholds, setWeatherThresholds] = useState<AgroClimateThresholds>(DEFAULT_AGRO_THRESHOLDS);
   const [isLoading, setIsLoading] = useState(true);
 
   const API_URL = '/api';
@@ -222,6 +226,22 @@ export const App: React.FC = () => {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  // Load persisted regional climate & chilling thresholds from database when authenticated
+  useEffect(() => {
+    if (!isAuthenticated || !isOnline) return;
+    fetchWeatherThresholds(authToken).then(t => {
+      setWeatherThresholds(t);
+    });
+  }, [isAuthenticated, isOnline, authToken]);
+
+  const handleSaveWeatherThresholds = async (next: AgroClimateThresholds) => {
+    const res = await saveWeatherThresholds(next, authToken);
+    if (res.success && res.thresholds) {
+      setWeatherThresholds(res.thresholds);
+    }
+    return res;
+  };
 
   // Full Two-Way Sync Engine Execution
   const triggerFullSync = async () => {
@@ -1137,6 +1157,7 @@ export const App: React.FC = () => {
               labAnalyses={visibleLabAnalyses}
               tasks={visibleTasks}
               user={currentUser}
+              thresholds={weatherThresholds}
               onNavigate={(tab) => {
                 if (tab === 'owners') {
                   setActiveTab('owners');
@@ -1154,6 +1175,10 @@ export const App: React.FC = () => {
                 lands={visibleLands}
                 visits={visibleVisits}
                 tasks={visibleTasks}
+                thresholds={weatherThresholds}
+                onSaveThresholds={handleSaveWeatherThresholds}
+                canEditThresholds={!isFarmer}
+                authToken={authToken}
               />
             </div>
           )}
@@ -1246,6 +1271,7 @@ export const App: React.FC = () => {
               owners={visibleOwners}
               user={currentUser}
               defaultOwnerId={activeDefaultOwnerId}
+              thresholds={weatherThresholds}
               onNavigateToVisits={() => setActiveTab('visits')}
             />
           )}

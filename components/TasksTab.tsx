@@ -1,13 +1,30 @@
-import React, { useState } from 'react';
-import { Task, Land, Owner, User, TaskCategory, Visit } from '../types';
+import React, { useState, useEffect } from 'react';
+import {
+  Task,
+  Land,
+  Owner,
+  User,
+  TaskCategory,
+  Visit,
+  PistachioOperationType,
+  AgroClimateThresholds,
+  DEFAULT_AGRO_THRESHOLDS
+} from '../types';
 import { 
   ClipboardCheck, Plus, Search, CheckCircle2, Clock, AlertTriangle, ShieldAlert, 
   Sprout, Activity, Check, X, Filter, UserCheck, Calendar, Sparkles, FileText, 
   ArrowRight, CheckCheck, Eye, Layers, Trees, ShieldCheck, Sun, Thermometer, Droplets, Wind, ExternalLink,
-  ShoppingBag, Globe
+  ShoppingBag, Globe, CloudSun
 } from 'lucide-react';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { getTodayJalali, toPersianNumbers } from '../jalaliDate';
+import {
+  fetchAgriWeather,
+  WeatherData,
+  evaluateTaskWeather,
+  inferTaskOperationType,
+  OPERATION_TYPE_LABELS
+} from '../weatherService';
 import { StorePrescriptionModal } from './StorePrescriptionModal';
 import { StoreIntegrationHubModal } from './StoreIntegrationHubModal';
 
@@ -20,6 +37,7 @@ interface TasksTabProps {
   owners: Owner[];
   user: User | null;
   defaultOwnerId?: string;
+  thresholds?: AgroClimateThresholds;
   onNavigateToVisits?: () => void;
 }
 
@@ -32,6 +50,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   owners,
   user,
   defaultOwnerId = '',
+  thresholds = DEFAULT_AGRO_THRESHOLDS,
   onNavigateToVisits
 }) => {
   // Main Sub-tabs: 'tasks' (Approved Guidelines & Tasks) vs 'recommendations' (Field Visit Recommendations)
@@ -63,12 +82,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [convertForm, setConvertForm] = useState<{
     title: string;
     category: TaskCategory;
+    operationType: PistachioOperationType;
     landId: string;
     description: string;
     dueDate: string;
   }>({
     title: '',
     category: 'pest_control',
+    operationType: 'spraying',
     landId: '',
     description: '',
     dueDate: getTodayJalali().formatted
@@ -85,18 +106,72 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [form, setForm] = useState<Partial<Task>>({
     landId: '',
     category: 'pest_control',
+    operationType: 'spraying',
     title: '',
     description: '',
     dueDate: getTodayJalali().formatted
   });
 
+  // Weather forecast map per orchard coordinate key ("lat,lng")
+  const [landWeatherMap, setLandWeatherMap] = useState<Record<string, WeatherData>>({});
+  const [formError, setFormError] = useState<string>('');
+
+  const getCoordKeyForLand = (landId?: string) => {
+    const land = lands.find(l => l.id === landId);
+    const lat = Number(land?.latitude) || 30.4067;
+    const lng = Number(land?.longitude) || 55.9939;
+    return { key: `${lat.toFixed(3)},${lng.toFixed(3)}`, lat, lng, name: land?.name || land?.title || 'باغ پسته' };
+  };
+
+  useEffect(() => {
+    const targetLandIds = new Set<string>();
+    tasks.forEach(t => {
+      if (!t.farmerDone && t.dueDate && t.landId) targetLandIds.add(t.landId);
+    });
+    if (form.landId) targetLandIds.add(form.landId);
+    if (convertForm.landId) targetLandIds.add(convertForm.landId);
+
+    const uniqueCoords = new Map<string, { lat: number; lng: number; name: string }>();
+    targetLandIds.forEach(lid => {
+      const info = getCoordKeyForLand(lid);
+      if (!landWeatherMap[info.key] && !uniqueCoords.has(info.key)) {
+        uniqueCoords.set(info.key, info);
+      }
+    });
+
+    if (uniqueCoords.size === 0) return;
+
+    let cancelled = false;
+    Promise.all(
+      Array.from(uniqueCoords.entries()).map(async ([key, info]) => {
+        const w = await fetchAgriWeather(info.lat, info.lng, info.name, thresholds);
+        return [key, w] as const;
+      })
+    ).then(entries => {
+      if (cancelled) return;
+      setLandWeatherMap(prev => {
+        const next = { ...prev };
+        entries.forEach(([k, w]) => {
+          next[k] = w;
+        });
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tasks, lands, form.landId, convertForm.landId]);
+
   const openNewTaskModal = () => {
     const initialOwnerId = defaultOwnerId || '';
     const initialLands = getLandsByOwner(initialOwnerId);
+    setFormError('');
     setFormOwnerId(initialOwnerId);
     setForm({
       landId: initialLands.length === 1 ? initialLands[0].id : '',
       category: 'pest_control',
+      operationType: 'spraying',
       title: '',
       description: '',
       dueDate: getTodayJalali().formatted
@@ -133,14 +208,24 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title || !form.landId) {
-      alert('عنوان دستورالعمل و انتخاب باغ پسته الزامی است.');
+      setFormError('عنوان دستورالعمل و انتخاب باغ پسته الزامی است.');
       return;
     }
+    setFormError('');
+
+    const resolvedOpType =
+      form.operationType ||
+      inferTaskOperationType({
+        category: form.category || 'pest_control',
+        title: form.title,
+        description: form.description
+      });
 
     const newTask: Task = {
       id: Math.random().toString(36).substr(2, 9),
       landId: form.landId,
       category: form.category || 'pest_control',
+      operationType: resolvedOpType,
       title: form.title,
       description: form.description,
       dueDate: form.dueDate,
@@ -154,14 +239,21 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     setTasks(prev => [newTask, ...prev]);
     setShowModal(false);
     setFormOwnerId(defaultOwnerId || '');
-    setForm({ landId: '', category: 'pest_control', title: '', description: '', dueDate: getTodayJalali().formatted });
+    setForm({
+      landId: '',
+      category: 'pest_control',
+      operationType: 'spraying',
+      title: '',
+      description: '',
+      dueDate: getTodayJalali().formatted
+    });
   };
 
   // Open convert modal for a specific visit recommendation
   const openConvertModal = (visit: Visit) => {
+    setFormError('');
     setConvertingVisit(visit);
-    
-    // Auto detect category from recommendation text or visit status
+
     let autoCategory: TaskCategory = 'pest_control';
     const text = (visit.expertRecommendation || '') + (visit.ipmApplied || '');
     if (text.includes('کود') || text.includes('تغذیه') || text.includes('پتاسیم') || text.includes('روی') || text.includes('ازت')) {
@@ -172,10 +264,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
     const land = lands.find(l => l.id === visit.landId);
     const landTitle = land ? (land.name || land.title) : 'باغ پسته';
+    const autoOp = inferTaskOperationType({
+      category: autoCategory,
+      title: '',
+      description: visit.expertRecommendation || visit.ipmApplied || '',
+      sourceRecommendation: visit.expertRecommendation
+    });
 
     setConvertForm({
       title: `دستورالعمل اجرایی بر اساس پایش مورخ ${visit.visitDate} (${landTitle})`,
       category: autoCategory,
+      operationType: autoOp,
       landId: visit.landId,
       description: visit.expertRecommendation || visit.ipmApplied || '',
       dueDate: visit.nextVisitDate || getTodayJalali().formatted
@@ -186,9 +285,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const handleConfirmConversion = (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertingVisit || !convertForm.title || !convertForm.landId) {
-      alert('عنوان دستورالعمل و انتخاب باغ الزامی است.');
+      setFormError('عنوان دستورالعمل و انتخاب باغ الزامی است.');
       return;
     }
+    setFormError('');
 
     const newTaskId = Math.random().toString(36).substr(2, 9);
     const newTask: Task = {
@@ -198,6 +298,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       sourceRecommendation: convertingVisit.expertRecommendation,
       visitDate: convertingVisit.visitDate,
       category: convertForm.category,
+      operationType: convertForm.operationType,
       title: convertForm.title,
       description: convertForm.description,
       dueDate: convertForm.dueDate,
@@ -205,16 +306,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       createdByName: user?.name || 'کارشناس باغبانی',
       createdAt: getTodayJalali().formatted,
       farmerDone: false,
-      isConfirmed: true, // Officially approved and converted
+      isConfirmed: true,
       confirmedBy: user?.id || '1',
       confirmedByName: user?.name || 'کارشناس ناظر',
       confirmedAt: getTodayJalali().formatted
     };
 
-    // Add new Task
     setTasks(prev => [newTask, ...prev]);
 
-    // Update Visit state to mark it as converted & approved
     if (setVisits) {
       setVisits(prev => prev.map(v => v.id === convertingVisit.id ? {
         ...v,
@@ -225,15 +324,12 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     }
 
     setConvertingVisit(null);
-    // Switch to active tasks to immediately view the created guideline
     setActiveSubTab('tasks');
   };
 
   // Quick 1-click conversion
   const handleQuickConvert = (visit: Visit) => {
     const newTaskId = Math.random().toString(36).substr(2, 9);
-    const land = lands.find(l => l.id === visit.landId);
-    const landTitle = land ? (land.name || land.title) : 'باغ پسته';
 
     let autoCategory: TaskCategory = 'pest_control';
     const text = (visit.expertRecommendation || '') + (visit.ipmApplied || '');
@@ -243,6 +339,13 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       autoCategory = 'agronomy';
     }
 
+    const autoOp = inferTaskOperationType({
+      category: autoCategory,
+      title: '',
+      description: visit.expertRecommendation || visit.ipmApplied || '',
+      sourceRecommendation: visit.expertRecommendation
+    });
+
     const newTask: Task = {
       id: newTaskId,
       landId: visit.landId,
@@ -250,6 +353,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       sourceRecommendation: visit.expertRecommendation,
       visitDate: visit.visitDate,
       category: autoCategory,
+      operationType: autoOp,
       title: `دستورالعمل مبارزه و تغذیه بر اساس پایش ${visit.visitDate}`,
       description: visit.expertRecommendation || visit.ipmApplied || 'دستورالعمل ابلاغی کارشناس',
       dueDate: visit.nextVisitDate || getTodayJalali().formatted,
@@ -544,9 +648,20 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               const landName = getLandName(task.landId);
               const ownerName = getOwnerByLand(task.landId);
               const matchedVisit = visits.find(v => v.id === task.visitId);
+              const opType = inferTaskOperationType(task);
+              const coordInfo = getCoordKeyForLand(task.landId);
+              const landWeather = landWeatherMap[coordInfo.key];
+              const weatherEval =
+                !task.farmerDone && landWeather?.daily
+                  ? evaluateTaskWeather(task, landWeather.daily, thresholds)
+                  : null;
 
               return (
-                <div key={task.id} className="bg-white rounded-3xl border border-gray-200/80 p-5 shadow-sm hover:border-emerald-300 transition flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div key={task.id} className={`bg-white rounded-3xl border p-5 shadow-sm transition flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
+                  weatherEval?.hasConflict
+                    ? 'border-rose-300 bg-rose-50/15'
+                    : 'border-gray-200/80 hover:border-emerald-300'
+                }`}>
                   <div className="space-y-2 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-gray-100 text-gray-700 border border-gray-200 flex items-center gap-1">
@@ -554,6 +669,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         {task.category === 'nutrition' && <Sprout className="w-3 h-3 text-emerald-600" />}
                         {task.category === 'agronomy' && <Activity className="w-3 h-3 text-gray-500" />}
                         {task.category === 'pest_control' ? 'مدیریت آفات و بیماری‌ها' : task.category === 'nutrition' ? 'برنامه تغذیه و کوددهی' : 'عملیات زراعی و باغی'}
+                      </span>
+
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 flex items-center gap-1">
+                        <CloudSun className="w-3 h-3 text-sky-600" />
+                        {OPERATION_TYPE_LABELS[opType]}
                       </span>
 
                       <span className="text-xs font-bold text-gray-700">باغ: {landName}</span>
@@ -587,6 +707,23 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                       <p className="text-xs text-gray-600 leading-relaxed font-medium whitespace-pre-line bg-gray-50/60 p-2.5 rounded-xl border border-gray-100">
                         {task.description}
                       </p>
+                    )}
+
+                    {/* Weather Conflict / Caution Alert on Open Tasks */}
+                    {weatherEval && weatherEval.inForecastWindow && (weatherEval.hasConflict || weatherEval.isCaution) && (
+                      <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 ${
+                        weatherEval.hasConflict
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}>
+                        <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${weatherEval.hasConflict ? 'text-rose-600' : 'text-amber-600'}`} />
+                        <div>
+                          <div className="font-black text-[11px]">
+                            {weatherEval.hasConflict ? 'هشدار مغایرت آب‌وهوا با زمان اجرا' : 'هشدار احتیاط اقلیمی'}
+                          </div>
+                          <div className="text-[11px] font-bold mt-0.5">{weatherEval.summaryText}</div>
+                        </div>
+                      </div>
                     )}
 
                     {task.farmerNote && (
@@ -945,7 +1082,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="text-xs font-black text-gray-700 mb-1 block">دسته‌بندی عملیات *</label>
                   <select
@@ -956,6 +1093,21 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     <option value="pest_control">آفات و بیماری‌ها (سم‌پاشی و مبارزه)</option>
                     <option value="nutrition">تغذیه و کوددهی (محلول‌پاشی و خاکی)</option>
                     <option value="agronomy">عملیات زراعی (آبیاری، هرس، شخم)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-black text-gray-700 mb-1 block">نوع عملیات جهت پایش اقلیم *</label>
+                  <select
+                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={convertForm.operationType}
+                    onChange={e => setConvertForm({ ...convertForm, operationType: e.target.value as PistachioOperationType })}
+                  >
+                    <option value="spraying">محلول‌پاشی و سم‌پاشی</option>
+                    <option value="irrigation">آبیاری و مدیریت آب</option>
+                    <option value="nutrition">تغذیه و کوددهی خاکی</option>
+                    <option value="pruning_winter">هرس، روغن‌پاشی و زمستانه</option>
+                    <option value="general">سایر عملیات باغبانی</option>
                   </select>
                 </div>
 
@@ -984,11 +1136,46 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                       latitude={Number(selLand?.latitude) || 30.4067}
                       longitude={Number(selLand?.longitude) || 55.9939}
                       locationName={selLand?.name ? `باغ: ${selLand.name}` : undefined}
+                      operationType={convertForm.operationType}
+                      thresholds={thresholds}
                       onChange={val => setConvertForm(prev => ({ ...prev, dueDate: val }))}
                     />
                   );
                 })()}
               </div>
+
+              {(() => {
+                const coord = getCoordKeyForLand(convertForm.landId);
+                const wData = landWeatherMap[coord.key];
+                if (!wData?.daily) return null;
+                const liveEval = evaluateTaskWeather(
+                  {
+                    operationType: convertForm.operationType,
+                    category: convertForm.category,
+                    title: convertForm.title,
+                    description: convertForm.description,
+                    dueDate: convertForm.dueDate
+                  },
+                  wData.daily,
+                  thresholds
+                );
+                if (!liveEval.inForecastWindow || (!liveEval.hasConflict && !liveEval.isCaution)) return null;
+                return (
+                  <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                    liveEval.hasConflict
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}>
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-black">
+                        {liveEval.hasConflict ? 'هشدار مغایرت آب‌وهوا در تاریخ انتخابی' : 'هشدار احتیاط اقلیمی'}
+                      </div>
+                      <div className="font-bold text-[11px] mt-0.5">{liveEval.summaryText}</div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">شرح تفصیلی دستورالعمل و دوز مصرفی *</label>
@@ -1001,6 +1188,12 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   onChange={e => setConvertForm({ ...convertForm, description: e.target.value })}
                 />
               </div>
+
+              {formError && (
+                <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 text-xs font-bold text-rose-800">
+                  {formError}
+                </div>
+              )}
 
               <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200 text-xs font-bold text-emerald-900 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -1109,7 +1302,12 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   <select
                     className="w-full min-h-[42px] p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                     value={form.category}
-                    onChange={e => setForm({ ...form, category: e.target.value as TaskCategory })}
+                    onChange={e => {
+                      const nextCat = e.target.value as TaskCategory;
+                      const suggestedOp: PistachioOperationType =
+                        nextCat === 'pest_control' ? 'spraying' : nextCat === 'nutrition' ? 'nutrition' : 'irrigation';
+                      setForm({ ...form, category: nextCat, operationType: form.operationType || suggestedOp });
+                    }}
                   >
                     <option value="pest_control">آفات و بیماری‌ها</option>
                     <option value="nutrition">تغذیه و کوددهی</option>
@@ -1118,22 +1316,72 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 </div>
 
                 <div>
-                  {(() => {
-                    const selLand = lands.find(l => l.id === form.landId);
-                    return (
-                      <JalaliDatePicker
-                        label="مهلت انجام (تاریخ سررسید)"
-                        placeholder="۱۴۰۴/۰۲/۲۰"
-                        value={form.dueDate || ''}
-                        latitude={Number(selLand?.latitude) || 30.4067}
-                        longitude={Number(selLand?.longitude) || 55.9939}
-                        locationName={selLand?.name ? `باغ: ${selLand.name}` : undefined}
-                        onChange={val => setForm(prev => ({ ...prev, dueDate: val }))}
-                      />
-                    );
-                  })()}
+                  <label className="text-xs font-black text-gray-700 mb-1 block">نوع عملیات جهت پایش اقلیم</label>
+                  <select
+                    className="w-full min-h-[42px] p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={form.operationType || 'spraying'}
+                    onChange={e => setForm({ ...form, operationType: e.target.value as PistachioOperationType })}
+                  >
+                    <option value="spraying">محلول‌پاشی و سم‌پاشی</option>
+                    <option value="irrigation">آبیاری و مدیریت آب</option>
+                    <option value="nutrition">تغذیه و کوددهی خاکی</option>
+                    <option value="pruning_winter">هرس، روغن‌پاشی و زمستانه</option>
+                    <option value="general">سایر عملیات باغبانی</option>
+                  </select>
                 </div>
               </div>
+
+              <div>
+                {(() => {
+                  const selLand = lands.find(l => l.id === form.landId);
+                  return (
+                    <JalaliDatePicker
+                      label="مهلت انجام (تاریخ سررسید)"
+                      placeholder="۱۴۰۴/۰۲/۲۰"
+                      value={form.dueDate || ''}
+                      latitude={Number(selLand?.latitude) || 30.4067}
+                      longitude={Number(selLand?.longitude) || 55.9939}
+                      locationName={selLand?.name ? `باغ: ${selLand.name}` : undefined}
+                      operationType={form.operationType || 'spraying'}
+                      thresholds={thresholds}
+                      onChange={val => setForm(prev => ({ ...prev, dueDate: val }))}
+                    />
+                  );
+                })()}
+              </div>
+
+              {form.landId && (() => {
+                const coord = getCoordKeyForLand(form.landId);
+                const wData = landWeatherMap[coord.key];
+                if (!wData?.daily) return null;
+                const liveEval = evaluateTaskWeather(
+                  {
+                    operationType: form.operationType || 'spraying',
+                    category: form.category || 'pest_control',
+                    title: form.title || '',
+                    description: form.description,
+                    dueDate: form.dueDate
+                  },
+                  wData.daily,
+                  thresholds
+                );
+                if (!liveEval.inForecastWindow || (!liveEval.hasConflict && !liveEval.isCaution)) return null;
+                return (
+                  <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                    liveEval.hasConflict
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}>
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-black">
+                        {liveEval.hasConflict ? 'هشدار مغایرت آب‌وهوا با تاریخ انتخابی' : 'هشدار احتیاط اقلیمی'}
+                      </div>
+                      <div className="font-bold text-[11px] mt-0.5">{liveEval.summaryText}</div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="text-xs font-black text-gray-700 mb-1 block">عنوان دستورالعمل *</label>
@@ -1157,6 +1405,12 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   onChange={e => setForm({ ...form, description: e.target.value })}
                 />
               </div>
+
+              {formError && (
+                <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 text-xs font-bold text-rose-800">
+                  {formError}
+                </div>
+              )}
             </form>
 
             <div className="flex gap-3 px-5 sm:px-6 py-3.5 border-t border-gray-100 bg-gray-50/95 shrink-0">

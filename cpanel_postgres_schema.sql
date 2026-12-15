@@ -268,6 +268,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   source_recommendation TEXT DEFAULT NULL,
   visit_date VARCHAR(20) DEFAULT NULL,
   category VARCHAR(30) NOT NULL DEFAULT 'pest_control' CHECK (category IN ('pest_control', 'nutrition', 'agronomy')),
+  operation_type VARCHAR(40) DEFAULT NULL,
   title VARCHAR(255) NOT NULL,
   description TEXT DEFAULT NULL,
   due_date VARCHAR(20) DEFAULT NULL,
@@ -285,6 +286,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
   version INTEGER NOT NULL DEFAULT 1
 );
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS operation_type VARCHAR(40) DEFAULT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_tasks_land_id ON tasks (land_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_visit_id ON tasks (visit_id);
@@ -514,6 +516,22 @@ CREATE TABLE IF NOT EXISTS sync_logs (
 
 CREATE INDEX IF NOT EXISTS idx_sync_logs_device_id ON sync_logs (device_id);
 CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs (created_at);
+
+-- --------------------------------------------------------
+-- ۱۵. جدول تنظیمات سیستمی و آستانه‌های اقلیمی (app_settings)
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_settings (
+  key_name VARCHAR(100) PRIMARY KEY,
+  value_text TEXT DEFAULT NULL,
+  description VARCHAR(255) DEFAULT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_app_settings_updated_at ON app_settings;
+CREATE TRIGGER trg_app_settings_updated_at
+BEFORE UPDATE ON app_settings
+FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- همگام‌سازی خودکار باغداران موجود بدون حساب کاربری با جدول users
 INSERT INTO users (id, username, password, name, role, owner_id, is_active, is_first_login, subscription_status, subscription_plan, subscription_starts_at, subscription_ends_at)

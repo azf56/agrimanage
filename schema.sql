@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS `tasks` (
   `source_recommendation` TEXT NULL DEFAULT NULL,
   `visit_date` DATE NULL DEFAULT NULL,
   `category` ENUM('pest_control', 'nutrition', 'agronomy') NOT NULL,
+  `operation_type` VARCHAR(40) NULL DEFAULT NULL,
   `title` VARCHAR(255) NOT NULL,
   `description` TEXT NULL DEFAULT NULL,
   `due_date` DATE NULL DEFAULT NULL,

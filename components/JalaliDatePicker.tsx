@@ -1,37 +1,42 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  getTodayJalali, 
-  PERSIAN_MONTHS, 
-  PERSIAN_WEEKDAYS_SHORT, 
-  getJalaliMonthDays, 
-  getFirstWeekdayOfJalaliMonth, 
-  formatJalali, 
-  parseJalaliString, 
+import {
+  getTodayJalali,
+  PERSIAN_MONTHS,
+  PERSIAN_WEEKDAYS_SHORT,
+  getJalaliMonthDays,
+  getFirstWeekdayOfJalaliMonth,
+  formatJalali,
+  parseJalaliString,
   toPersianNumbers,
   jalaliToISODate
 } from '../jalaliDate';
-import { 
-  fetchAgriWeather, 
-  WeatherData, 
-  DailyWeatherForecast 
+import {
+  fetchAgriWeather,
+  WeatherData,
+  DailyWeatherForecast,
+  getDayStatusForFilter,
+  OPERATION_TYPE_LABELS
 } from '../weatherService';
-import { 
-  Calendar as CalendarIcon, 
-  ChevronRight, 
-  ChevronLeft, 
-  Check, 
-  X, 
+import {
+  PistachioOperationType,
+  CalendarOperationFilter,
+  AgroClimateThresholds,
+  DEFAULT_AGRO_THRESHOLDS
+} from '../types';
+import {
+  Calendar as CalendarIcon,
+  ChevronRight,
+  ChevronLeft,
   Clock,
-  Sun, 
-  CloudSun, 
-  Cloud, 
-  CloudRain, 
-  CloudLightning, 
-  Snowflake, 
-  Wind, 
-  Thermometer, 
+  Sun,
+  CloudSun,
+  Cloud,
+  CloudRain,
+  CloudLightning,
+  Snowflake,
+  Wind,
+  Thermometer,
   Droplets,
-  ShieldCheck,
   AlertTriangle
 } from 'lucide-react';
 
@@ -46,6 +51,8 @@ interface JalaliDatePickerProps {
   latitude?: number;
   longitude?: number;
   locationName?: string;
+  operationType?: PistachioOperationType;
+  thresholds?: AgroClimateThresholds;
 }
 
 export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
@@ -58,7 +65,9 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
   disabled = false,
   latitude = 30.4067,
   longitude = 55.9939,
-  locationName
+  locationName,
+  operationType = 'spraying',
+  thresholds = DEFAULT_AGRO_THRESHOLDS
 }) => {
   const today = getTodayJalali();
   const parsed = parseJalaliString(value) || { year: today.year, month: today.month, day: today.day };
@@ -82,6 +91,11 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     }
   }, [value]);
 
+  // Reset weather cache when coordinates change
+  useEffect(() => {
+    setWeatherData(null);
+  }, [latitude, longitude]);
+
   // Click outside to close
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -97,11 +111,11 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     };
   }, [isOpen]);
 
-  // Fetch weather data when picker opens or coordinates change
+  // Fetch weather data when picker opens or coordinates/thresholds update
   useEffect(() => {
     let isMounted = true;
-    if (isOpen && !weatherData) {
-      fetchAgriWeather(latitude, longitude, locationName || 'باغ انتخابی')
+    if (isOpen) {
+      fetchAgriWeather(latitude, longitude, locationName || 'باغ انتخابی', thresholds)
         .then(data => {
           if (isMounted) {
             setWeatherData(data);
@@ -114,7 +128,7 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, latitude, longitude, locationName, weatherData]);
+  }, [isOpen, latitude, longitude, locationName, thresholds]);
 
   const daysInMonth = getJalaliMonthDays(viewYear, viewMonth);
   const startWeekday = getFirstWeekdayOfJalaliMonth(viewYear, viewMonth);
@@ -154,14 +168,15 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     setIsOpen(false);
   };
 
-  // Helper to find forecast for a specific Jalali day in the active view
   const getForecastForDay = (day: number): DailyWeatherForecast | undefined => {
     if (!weatherData || !weatherData.daily) return undefined;
     const iso = jalaliToISODate(viewYear, viewMonth, day);
     return weatherData.daily.find(f => f.date === iso);
   };
 
-  // Helper to render weather icon by iconType
+  const evalFilter: CalendarOperationFilter =
+    operationType === 'general' ? 'all' : (operationType as CalendarOperationFilter);
+
   const renderWeatherIcon = (iconType: string, className = 'w-3.5 h-3.5') => {
     switch (iconType) {
       case 'sun':
@@ -183,7 +198,6 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     }
   };
 
-  // Find forecast for current selected value for input display
   const currentValueForecast = (() => {
     const p = parseJalaliString(value);
     if (!p || !weatherData?.daily) return undefined;
@@ -191,16 +205,19 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
     return weatherData.daily.find(f => f.date === iso);
   })();
 
+  const currentOpEval = currentValueForecast ? getDayStatusForFilter(currentValueForecast, evalFilter) : null;
+  const hoveredOpEval = hoveredForecast ? getDayStatusForFilter(hoveredForecast, evalFilter) : null;
+
   return (
     <div className={`relative ${className}`} id="jalali-datepicker-container" ref={containerRef}>
       {label && (
-        <label className="text-xs font-black text-gray-700 mb-1 block flex items-center justify-between">
+        <label className="text-xs font-black text-gray-700 mb-1 block flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5">
             {label} {required && <span className="text-red-500">*</span>}
           </span>
-          <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1">
-            <Sun className="w-3 h-3 text-amber-500" />
-            تقویم و وضعیت هوا
+          <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1 truncate max-w-[160px]">
+            <Sun className="w-3 h-3 text-amber-500 shrink-0" />
+            <span className="truncate">{OPERATION_TYPE_LABELS[operationType] || 'تقویم و وضعیت هوا'}</span>
           </span>
         </label>
       )}
@@ -213,22 +230,27 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
           isOpen ? 'ring-2 ring-emerald-500 border-emerald-500' : ''
         } ${disabled ? 'opacity-50 cursor-not-allowed bg-gray-100' : ''}`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <span className={value ? 'text-gray-800 font-mono' : 'text-gray-400'}>
             {value || placeholder}
           </span>
-          {/* If there's forecast info for this date, show mini badge */}
-          {currentValueForecast && (
-            <div className="hidden sm:flex items-center gap-1 text-[10px] font-black bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-200">
+          {currentValueForecast && currentOpEval && (
+            <div className={`hidden sm:flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full border ${
+              currentOpEval.status === 'optimal'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : currentOpEval.status === 'moderate'
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : 'bg-rose-50 text-rose-800 border-rose-200'
+            }`}>
               {renderWeatherIcon(currentValueForecast.weatherIconType, 'w-3 h-3')}
               <span>{toPersianNumbers(currentValueForecast.tempMax)}°</span>
               <span className="text-gray-400">|</span>
-              <span className="text-[9px]">{currentValueForecast.weatherDescription}</span>
+              <span className="text-[9px] truncate max-w-[110px]">{currentOpEval.label}</span>
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 text-emerald-700">
+        <div className="flex items-center gap-1.5 text-emerald-700 shrink-0">
           {weatherData?.current && (
             <div className="flex items-center gap-1 text-[11px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded-md">
               {renderWeatherIcon(weatherData.current.weatherIconType, 'w-3 h-3')}
@@ -241,7 +263,7 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
 
       {/* Popup Calendar */}
       {isOpen && (
-        <div 
+        <div
           id="jalali-datepicker-popup"
           className="absolute top-full mt-2 right-0 z-50 bg-white rounded-2xl shadow-2xl border border-gray-200 p-4 w-80 sm:w-88 animate-in fade-in zoom-in-95 duration-150"
         >
@@ -337,6 +359,8 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
               const isSelected = parsed && parsed.year === viewYear && parsed.month === viewMonth && parsed.day === day;
               const isToday = today.year === viewYear && today.month === viewMonth && today.day === day;
               const forecast = getForecastForDay(day);
+              const dayOp = forecast ? getDayStatusForFilter(forecast, evalFilter) : null;
+              const hasCriticalAlert = forecast?.dailyAlerts?.some(a => a.severity === 'critical');
 
               return (
                 <button
@@ -353,12 +377,10 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
                       : 'hover:bg-gray-100 text-gray-700'
                   }`}
                 >
-                  {/* Day Number */}
                   <span className="text-[11px] leading-none">
                     {toPersianNumbers(day)}
                   </span>
 
-                  {/* Weather Icon & Indicator */}
                   {forecast ? (
                     <div className="flex items-center gap-0.5 mt-0.5">
                       {renderWeatherIcon(forecast.weatherIconType, 'w-3 h-3')}
@@ -370,17 +392,23 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
                     <span className="w-1.5 h-1.5 rounded-full opacity-0" />
                   )}
 
-                  {/* Spraying Suitability Dot */}
-                  {forecast && (
-                    <span 
+                  {forecast && dayOp && (
+                    <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        forecast.sprayingCondition.status === 'optimal'
+                        dayOp.status === 'optimal'
                           ? 'bg-emerald-500 ring-1 ring-white'
-                          : forecast.sprayingCondition.status === 'moderate'
+                          : dayOp.status === 'moderate'
                           ? 'bg-amber-400 ring-1 ring-white'
-                          : 'bg-red-400 ring-1 ring-white'
+                          : 'bg-red-500 ring-1 ring-white'
                       }`}
-                      title={forecast.sprayingCondition.label}
+                      title={dayOp.label}
+                    />
+                  )}
+
+                  {hasCriticalAlert && !isSelected && (
+                    <span
+                      className="absolute -top-0.5 -left-0.5 w-2 h-2 rounded-full bg-rose-600 ring-1 ring-white"
+                      title="هشدار بحرانی اقلیمی"
                     />
                   )}
                 </button>
@@ -389,8 +417,8 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
           </div>
 
           {/* Forecast Detail / Hover Inspector */}
-          {hoveredForecast && (
-            <div className="mt-2.5 p-2 bg-gray-900 text-white rounded-xl text-[10px] space-y-1 animate-in fade-in duration-100">
+          {hoveredForecast && hoveredOpEval && (
+            <div className="mt-2.5 p-2.5 bg-gray-900 text-white rounded-xl text-[10px] space-y-1 animate-in fade-in duration-100">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1 font-bold text-emerald-300">
                   {renderWeatherIcon(hoveredForecast.weatherIconType, 'w-3.5 h-3.5')}
@@ -400,15 +428,21 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
                   {toPersianNumbers(hoveredForecast.tempMin)}° تا {toPersianNumbers(hoveredForecast.tempMax)}°C
                 </div>
               </div>
-              <div className="flex items-center justify-between text-gray-300 border-t border-gray-800 pt-1">
-                <span>باد: {toPersianNumbers(hoveredForecast.windSpeedMax)} km/h | بارندگی: {toPersianNumbers(hoveredForecast.precipitationProbability)}%</span>
+              <div className="flex items-center justify-between gap-2 text-gray-300 border-t border-gray-800 pt-1">
+                <span>باد: {toPersianNumbers(hoveredForecast.windSpeedMax)} km/h | بارش: {toPersianNumbers(hoveredForecast.precipitationProbability)}%</span>
                 <span className={`font-bold ${
-                  hoveredForecast.sprayingCondition.status === 'optimal' ? 'text-emerald-400' :
-                  hoveredForecast.sprayingCondition.status === 'moderate' ? 'text-amber-400' : 'text-red-400'
+                  hoveredOpEval.status === 'optimal' ? 'text-emerald-400' :
+                  hoveredOpEval.status === 'moderate' ? 'text-amber-400' : 'text-red-400'
                 }`}>
-                  {hoveredForecast.sprayingCondition.label}
+                  {hoveredOpEval.label}
                 </span>
               </div>
+              {hoveredForecast.dailyAlerts.length > 0 && (
+                <div className="flex items-center gap-1 text-amber-300 pt-0.5">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{hoveredForecast.dailyAlerts[0].title}</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -437,4 +471,3 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
 };
 
 export default JalaliDatePicker;
-
